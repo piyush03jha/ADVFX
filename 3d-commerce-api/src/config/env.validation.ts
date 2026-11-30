@@ -19,10 +19,17 @@ export function validateEnvironment() {
   if (!['math', 'turnstile'].includes(captchaProvider)) {
     throw new Error('AUTH_CAPTCHA_PROVIDER must be math or turnstile');
   }
-  if (captchaProvider === 'turnstile') {
+  // AuthCaptchaService always uses Turnstile in production, irrespective of
+  // AUTH_CAPTCHA_PROVIDER. Validate the effective provider here as well so a
+  // deployment cannot start successfully and then reject every auth request.
+  if (nodeEnv === 'production' || captchaProvider === 'turnstile') {
     const turnstileSecret = process.env.TURNSTILE_SECRET_KEY ?? process.env.TURNSTILE_SECRET;
     if (!process.env.TURNSTILE_SITE_KEY?.trim() || !turnstileSecret?.trim()) {
-      throw new Error('AUTH_CAPTCHA_PROVIDER=turnstile requires TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY');
+      throw new Error(
+        nodeEnv === 'production'
+          ? 'Production authentication requires TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY'
+          : 'AUTH_CAPTCHA_PROVIDER=turnstile requires TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY',
+      );
     }
   }
 

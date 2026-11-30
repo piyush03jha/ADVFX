@@ -78,7 +78,7 @@ export default function ForgotPasswordPage() {
               <div className="mt-8">
                 <p className="text-[9px] font-medium uppercase tracking-[0.2em] text-primary">Forgot password</p>
                 <h2 className="mt-2 font-serif text-4xl tracking-[-0.05em] sm:text-5xl">Reset access</h2>
-                <p className="mt-3 text-sm leading-6 text-muted">Enter your account email and we&apos;ll send a reset link.</p>
+                <p className="mt-3 text-sm leading-6 text-muted">Enter your account email and we&apos;ll send a reset link. If you usually sign in with Google, this link can also create your first email password.</p>
               </div>
 
               {!sent ? (

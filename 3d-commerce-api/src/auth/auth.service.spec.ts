@@ -22,7 +22,7 @@ describe('AuthService', () => {
     await expect(service.login('admin@example.com', 'test-secret')).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('resets a customer password with a valid reset token', async () => {
+  it('resets a customer password with a valid reset token, including for a Google-only account', async () => {
     const token = 'a'.repeat(43);
     const tokenHash = createHash('sha256').update(token).digest('hex');
     prisma.$queryRaw.mockResolvedValueOnce([{ id: 'reset-1', userId: 'customer-1', tokenHash }]);

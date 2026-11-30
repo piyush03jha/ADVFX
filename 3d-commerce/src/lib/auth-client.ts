@@ -2,11 +2,17 @@
 
 import type { AuthUser } from "@/lib/auth";
 
-export async function loginUser(email: string, password: string, captchaToken: string, captchaAnswer: string) {
+export async function loginUser(
+  email: string,
+  password: string,
+  captchaToken: string,
+  captchaAnswer: string,
+  remember: boolean,
+) {
   const response = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password, captchaToken, captchaAnswer }),
+    body: JSON.stringify({ email, password, captchaToken, captchaAnswer, remember }),
   });
 
   const data = (await response.json()) as { user?: AuthUser; error?: string };

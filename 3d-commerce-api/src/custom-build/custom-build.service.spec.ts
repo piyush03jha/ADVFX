@@ -108,7 +108,7 @@ describe('CustomBuildService', () => {
   describe('height range pricing', () => {
     const ranges = [
       { id: 'h1', minCm: 8, maxCm: 12, priceMinor: 150000 },
-      { id: 'h2', minCm: 12.1, maxCm: 20, priceMinor: 250000 },
+      { id: 'h2', minCm: 13, maxCm: 20, priceMinor: 250000 },
     ];
     const category = (slug: string) => ({
       id: 'c1',
@@ -130,7 +130,7 @@ describe('CustomBuildService', () => {
           expect.objectContaining({ amountMinor: 150000 }),
         );
       }
-      await expect(service.quote({ category: 'object', sizeCm: 12.1 })).resolves.toEqual(
+      await expect(service.quote({ category: 'object', sizeCm: 13 })).resolves.toEqual(
         expect.objectContaining({ amountMinor: 250000 }),
       );
     });
@@ -145,13 +145,18 @@ describe('CustomBuildService', () => {
     it('rejects a height that no admin range covers', async () => {
       prisma.customBuildCategory.findUnique.mockResolvedValue(category('object'));
       await expect(service.quote({ category: 'object', sizeCm: 30 })).rejects.toThrow(/No price is configured/);
-      await expect(service.quote({ category: 'object', sizeCm: 7.9 })).rejects.toThrow(/8–12 cm/);
+      await expect(service.quote({ category: 'object', sizeCm: 7 })).rejects.toThrow(/8–12 cm/);
+    });
+
+    it('rejects decimal and below-minimum heights even if a caller bypasses the DTO', async () => {
+      await expect(service.quote({ category: 'object', sizeCm: 5.5 })).rejects.toThrow(/whole-centimetre/);
+      await expect(service.quote({ category: 'object', sizeCm: 4 })).rejects.toThrow(/whole-centimetre/);
     });
 
     it('refuses to save an overlapping active range', async () => {
       prisma.customBuildHeightRange.findFirst.mockResolvedValue({ minCm: 8, maxCm: 12 });
       await expect(service.updateConfigHeightRange('h2', { minCm: 11 })).rejects.toBeDefined();
-      prisma.customBuildHeightRange.findUnique.mockResolvedValue({ id: 'h2', categoryId: 'c1', minCm: 12.1, maxCm: 20, isActive: true });
+      prisma.customBuildHeightRange.findUnique.mockResolvedValue({ id: 'h2', categoryId: 'c1', minCm: 13, maxCm: 20, isActive: true });
       await expect(service.updateConfigHeightRange('h2', { minCm: 11 })).rejects.toThrow(/Overlaps/);
       await expect(service.updateConfigHeightRange('h2', { minCm: 25 })).rejects.toThrow(/Minimum height/);
     });

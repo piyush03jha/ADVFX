@@ -57,6 +57,9 @@ export class CustomBuildService {
   }
 
   private async calculateConfiguredPrice(input: CustomPricingInput) {
+    if (!Number.isInteger(input.sizeCm) || input.sizeCm < 5 || input.sizeCm > 500) {
+      throw new BadRequestException("Choose a configured whole-centimetre height point from 5 to 500 cm.");
+    }
     const category = await this.prisma.customBuildCategory.findUnique({
       where: { slug: input.category },
       include: {
@@ -66,9 +69,7 @@ export class CustomBuildService {
     });
     if (!category || !category.isActive) throw new BadRequestException("Custom category is unavailable");
 
-    // Heights are entered to one decimal place; round so 12.0000001 cannot fall
-    // between two admin ranges.
-    const heightCm = Math.round(input.sizeCm * 10) / 10;
+    const heightCm = input.sizeCm;
     const range = category.heightRanges.find((item) => heightCm >= item.minCm && heightCm <= item.maxCm);
     if (!range) {
       const available = category.heightRanges.map((item) => `${item.minCm}–${item.maxCm} cm`).join(", ");
@@ -167,6 +168,9 @@ export class CustomBuildService {
   async deleteConfigOption(id: string) { return this.prisma.customBuildOption.delete({ where: { id } }); }
 
   private async assertHeightRangeValid(categoryId: string, minCm: number, maxCm: number, isActive: boolean, ignoreId?: string) {
+    if (!Number.isInteger(minCm) || !Number.isInteger(maxCm) || minCm < 5 || maxCm > 500) {
+      throw new BadRequestException("Height points must be whole centimetres from 5 to 500 cm");
+    }
     if (minCm > maxCm) throw new BadRequestException("Minimum height cannot be greater than maximum height");
     if (!isActive) return;
     const overlapping = await this.prisma.customBuildHeightRange.findFirst({

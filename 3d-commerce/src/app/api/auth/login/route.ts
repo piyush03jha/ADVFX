@@ -24,11 +24,13 @@ export async function POST(request: Request) {
       password?: string;
       captchaToken?: string;
       captchaAnswer?: string;
+      remember?: boolean;
     };
     const email = body.email?.trim().toLowerCase();
     const password = body.password ?? "";
     const captchaToken = body.captchaToken?.trim() ?? "";
     const captchaAnswer = body.captchaAnswer?.trim() ?? "";
+    const remember = body.remember !== false;
 
     if (!email || !password || !captchaToken) {
       return NextResponse.json({ error: "Email, password, and CAPTCHA are required." }, { status: 400 });
@@ -68,7 +70,10 @@ export async function POST(request: Request) {
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: 60 * 60 * 24 * 30,
+      // A non-persistent cookie is removed when the browser closes. The
+      // server-side session still has its normal expiry and can be used again
+      // only after a fresh sign-in.
+      ...(remember ? { maxAge: 60 * 60 * 24 * 30 } : {}),
     });
 
     return response;

@@ -120,11 +120,21 @@ export function CustomForm({
   const isPerson = category === "person";
   const selectedCategory = configuredCategory;
   const heightRanges = configuredCategory?.heightRanges ?? [];
-  const heightCm = Math.round(Number(customHeight) * 10) / 10;
+  // Each whole cm covered by an admin price range is a selectable point. The
+  // form intentionally has no free-text height field: a customer can only
+  // choose a height that has a configured price for this category.
+  const heightPoints = [...new Set(
+    heightRanges.flatMap((range) => {
+      const start = Math.max(5, Math.ceil(range.minCm));
+      const end = Math.min(500, Math.floor(range.maxCm));
+      return Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index);
+    }),
+  )].sort((left, right) => left - right);
+  const heightCm = Number(customHeight);
   const heightLabel = customHeight.trim() === "" ? "Not entered" : `${heightCm} cm`;
   const customDimensions = `Height ${heightCm} cm`;
   const customSizeValid =
-    customHeight.trim() !== "" && Number.isFinite(Number(customHeight)) && Number.isInteger(Number(customHeight)) && heightCm >= 5 && heightCm <= 500;
+    customHeight.trim() !== "" && heightPoints.includes(heightCm);
 
   // The quote API returns minor units (paise); show whole rupees like the
   // payment page does. Nothing is priced until a valid height is entered.
@@ -189,6 +199,12 @@ export function CustomForm({
   function selectCategory(value: CustomCategory) {
     setCategory(value);
     const nextCategory = config?.categories.find((item) => item.slug === value);
+    const nextHeightPoints = [...new Set((nextCategory?.heightRanges ?? []).flatMap((range) => {
+      const start = Math.max(5, Math.ceil(range.minCm));
+      const end = Math.min(500, Math.floor(range.maxCm));
+      return Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => start + index);
+    }))];
+    if (!nextHeightPoints.includes(Number(customHeight))) setCustomHeight("");
     setPreviewImage(resolveMediaUrl(nextCategory?.imageUrl) ?? null);
     setPreviewLabel(nextCategory?.name ?? value);
   }
@@ -428,7 +444,7 @@ export function CustomForm({
               <span className="font-medium">Custom service</span>
             </div>
             <p className="mt-3 text-sm leading-6 text-muted sm:mt-4">
-              Upload your reference photos, enter the height you need, and tell us what you need. We review it, prepare the model, make the physical piece, and arrange delivery.
+              Upload your reference photos, choose a configured height point, and tell us what you need. We review it, prepare the model, make the physical piece, and arrange delivery.
             </p>
           </div>
 
@@ -457,6 +473,31 @@ export function CustomForm({
                   </button>
                 ))}
               </div>
+              <div id="custom-size-fields" className="mt-3 rounded-2xl border border-border bg-background/35 p-3.5 sm:flex sm:items-end sm:justify-between sm:gap-4">
+                <label className="block min-w-0 flex-1 text-xs font-medium text-foreground">
+                  Height point
+                  <select
+                    required
+                    value={customHeight}
+                    onChange={(event) => {
+                      setCustomHeight(event.target.value);
+                      setFileError("");
+                    }}
+                    aria-describedby="custom-height-note"
+                    className="mt-1.5 h-11 w-full rounded-xl border border-border bg-surface px-3 text-sm outline-none focus:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/15"
+                  >
+                    <option value="">Choose height</option>
+                    {heightPoints.map((point) => <option key={point} value={point}>{point} cm</option>)}
+                  </select>
+                </label>
+                <div className="mt-3 shrink-0 sm:mt-0 sm:text-right">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">Estimated build price</p>
+                  <p className="mt-1 text-2xl font-semibold tracking-[-0.04em]">{pricingLoading ? "Calculating…" : `₹${price.toLocaleString("en-IN")}`}</p>
+                </div>
+              </div>
+              <p id="custom-height-note" className="mt-2 text-[11px] leading-5 text-muted">Choose one of the available whole-centimetre points. Heights below 5 cm or outside the configured points are not allowed.</p>
+              {heightPoints.length === 0 && <p className="mt-2 text-xs text-error">No height points are configured for this category yet.</p>}
+              {pricingError && customSizeValid && <p className="mt-2 text-xs text-error" role="alert">{pricingError}</p>}
             </CompactSection>
 
             {isPerson ? (
@@ -483,42 +524,11 @@ export function CustomForm({
                   Built for {selectedCategory?.name.toLowerCase()}
                 </p>
                 <p className="mt-1 text-xs leading-5 text-muted">
-                  Upload your references below and enter the height you need.
+                  Upload your references below and choose the height point you need.
                 </p>
               </div>
             )}
 
-            <section id="custom-size-fields" className="rounded-2xl border border-border bg-background/35 p-4">
-              <CompactSection step={isPerson ? 3 : 2} label="Height" hint={heightRanges.length ? "cm" : undefined}>
-                <label className="block text-xs font-medium text-foreground">
-                  Height (cm)
-                  <input
-                    type="number"
-                    min="5"
-                    max="500"
-                    step="1"
-                    required
-                    value={customHeight}
-                    onChange={(event) => setCustomHeight(event.target.value)}
-                    placeholder="Enter whole-number height (min. 5 cm)"
-                    aria-describedby="custom-height-note"
-                    inputMode="numeric"
-                    className="mt-1.5 h-12 w-full rounded-xl border border-border bg-surface px-3.5 text-base outline-none focus:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/15 sm:text-sm"
-                  />
-                </label>
-                <p id="custom-height-note" className="mt-2 text-[11px] leading-5 text-muted">Note: Only whole-number heights are allowed. Decimal values (e.g. 5.5 cm) are not allowed.</p>
-                {heightRanges.length > 0 ? (
-                  <p className="mt-2 text-[11px] leading-5 text-muted">
-                    Available heights: {heightRanges.map((range) => `${range.minCm}–${range.maxCm} cm`).join(", ")}.
-                  </p>
-                ) : (
-                  <p className="mt-2 text-[11px] leading-5 text-muted">Minimum height is 5 cm. Height pricing is not configured for this category yet.</p>
-                )}
-                {pricingError && customSizeValid && (
-                  <p className="mt-2 text-xs text-error" role="alert">{pricingError}</p>
-                )}
-              </CompactSection>
-            </section>
           </div>
 
           <div className="mt-auto hidden pt-7 desk:block">
