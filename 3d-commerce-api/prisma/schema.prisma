@@ -914,6 +914,7 @@ enum PaymentProvider {
   RAZORPAY
   STRIPE
   COD
+  MANUAL
 }
 
 enum PaymentStatus {
@@ -1524,17 +1525,21 @@ model CustomBuildOption {
 }
 
 model CustomRequest {
-  id String @id @default(cuid())
+  id            String  @id @default(cuid())
+  submissionKey String? @unique
 
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  title             String
-  requirements      String
-  dimensions        String?
-  preferredMaterial String?
-  preferredScale    String?
-  notes             String?
+  title                   String
+  requirements            String
+  dimensions              String?
+  preferredMaterial       String?
+  preferredScale          String?
+  notes                   String?
+  contactName             String?
+  contactPhone            String?
+  shippingAddressSnapshot Json?
 
   category        String?
   bodyType        String?
@@ -1594,14 +1599,16 @@ model CustomRequestMedia {
   customRequestId String
   customRequest   CustomRequest @relation(fields: [customRequestId], references: [id], onDelete: Cascade)
 
-  storageKey   String
-  storageUrl   String?
-  originalName String
-  mimeType     String?
-  fileSize     BigInt
+  storageKey      String
+  storageUrl      String?
+  originalName    String
+  clientUploadKey String?
+  mimeType        String?
+  fileSize        BigInt
 
   createdAt DateTime @default(now())
 
+  @@unique([customRequestId, clientUploadKey])
   @@index([customRequestId])
 }
 

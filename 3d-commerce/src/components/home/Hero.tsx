@@ -46,14 +46,13 @@ export function Hero() {
   const introDone = useIntroDone();
   useEffect(() => {
     if (!introDone) return;
-    let timeoutId: number | undefined;
     let idleId: number | undefined;
     const enableModel = () => {
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       setCanLoadHeroModel(true);
     };
 
-    timeoutId = window.setTimeout(enableModel, 2200);
+    const timeoutId = window.setTimeout(enableModel, 2200);
     if ("requestIdleCallback" in window) {
       idleId = window.requestIdleCallback(enableModel, { timeout: 2200 });
     }

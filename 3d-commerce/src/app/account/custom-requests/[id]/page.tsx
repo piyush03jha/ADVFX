@@ -24,6 +24,13 @@ type CustomRequest = {
   media?: Array<{ id: string; originalName: string; mimeType: string | null; fileSize: string | number }>;
   quote?: { currency: string; amountMinor: number; notes: string | null } | null;
   revisions?: Array<{ id: string; note: string; createdAt: string }>;
+  order?: {
+    id: string;
+    orderNumber: string;
+    status: string;
+    payment?: { status: string; provider: string } | null;
+    shipment?: { status: string; carrier?: string | null; trackingNumber?: string | null; trackingUrl?: string | null } | null;
+  } | null;
 };
 
 const steps = ["SUBMITTED", "UNDER_REVIEW", "IN_PRODUCTION", "ORDERABLE"];
@@ -179,6 +186,20 @@ export default function CustomRequestDetailPage() {
                     )}
                   </div>
                 </section>
+
+                {request.order?.shipment?.trackingNumber ? (
+                  <section className="rounded-3xl border border-primary/20 bg-primary/[0.05] p-5 sm:p-6">
+                    <div className="flex items-center gap-3"><IconTruck size={18} className="text-primary" /><div><p className="text-[9px] uppercase tracking-[0.16em] text-primary">Shipment tracking</p><h3 className="mt-1 text-base font-medium">Your order is on its way</h3></div></div>
+                    <p className="mt-4 text-xs leading-5 text-muted">{request.order.shipment.carrier ?? "Delivery partner"} · {label(request.order.shipment.status)}</p>
+                    <p className="mt-2 break-all font-mono text-sm font-semibold text-foreground">{request.order.shipment.trackingNumber}</p>
+                    {request.order.shipment.trackingUrl ? <a href={request.order.shipment.trackingUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-primary px-4 text-xs font-semibold text-white">Track shipment</a> : null}
+                  </section>
+                ) : request.order ? (
+                  <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
+                    <div className="flex items-center gap-3"><IconTruck size={18} className="text-primary" /><div><p className="text-[9px] uppercase tracking-[0.16em] text-primary">Shipment tracking</p><h3 className="mt-1 text-base font-medium">Preparing shipment</h3></div></div>
+                    <p className="mt-4 text-xs leading-5 text-muted">Your payment is being verified and the delivery details will appear here once the team dispatches your order.</p>
+                  </section>
+                ) : null}
 
                 <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
                   <div className="flex items-center gap-3"><IconTruck size={18} className="text-primary" /><div><p className="text-[9px] uppercase tracking-[0.16em] text-primary">Next step</p><h3 className="mt-1 text-base font-medium">Stay connected</h3></div></div>

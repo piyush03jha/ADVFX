@@ -15,6 +15,16 @@ import {
 export class CreateCustomRequestDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
+  submissionKey: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  shippingAddressId: string;
+
+  @IsString()
+  @IsNotEmpty()
   @MaxLength(200)
   title: string;
 

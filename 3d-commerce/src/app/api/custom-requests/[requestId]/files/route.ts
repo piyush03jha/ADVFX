@@ -38,6 +38,9 @@ export async function POST(request: Request, { params }: RouteContext) {
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": request.headers.get("content-type") ?? "multipart/form-data",
+          ...(request.headers.get("x-upload-key")
+            ? { "X-Upload-Key": request.headers.get("x-upload-key")! }
+            : {}),
         },
         body: request.body,
         // @ts-expect-error Next.js server fetch supports streamed request bodies.

@@ -9,6 +9,7 @@ import {
   IconRefresh,
   IconSearch,
 } from "@tabler/icons-react";
+import { CustomRequestFulfillment } from "@/components/admin/CustomRequestFulfillment";
 
 type CustomerFile = {
   id: string;
@@ -28,10 +29,14 @@ type CustomRequest = {
   priceMinor?: number | null;
   priceCurrency?: string | null;
   notes?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  shippingAddressSnapshot?: { fullName?: string; phone?: string; line1?: string; line2?: string | null; city?: string; state?: string; postalCode?: string; country?: string } | null;
   createdAt: string;
   referenceFileCount?: number;
   media?: CustomerFile[];
-  user?: { name?: string | null; email?: string | null };
+  user?: { name?: string | null; email?: string | null; phone?: string | null };
+  order?: { id: string; orderNumber: string; status: string; totalMinor?: number; payment?: { status: string; provider: string; methodDetail?: string | null } | null; shipment?: { status: string; carrier?: string | null; trackingNumber?: string | null; trackingUrl?: string | null } | null } | null;
 };
 
 const STATUSES = [
@@ -319,6 +324,7 @@ export default function AdminCustomRequestsPage() {
                     <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
                       <span className="break-all">{request.user?.name || request.user?.email || "Customer"}</span>
                       {request.user?.name && request.user?.email && <span className="break-all">{request.user.email}</span>}
+                      {request.user?.phone && <span>{request.user.phone}</span>}
                       <span>{formatDate(request.createdAt)}</span>
                     </div>
                   </div>
@@ -380,7 +386,22 @@ export default function AdminCustomRequestsPage() {
                         </p>
                       </div>
                     )}
+                    <div className="rounded-2xl border border-border bg-background/55 p-4">
+                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">WhatsApp & delivery</p>
+                      <p className="mt-2 text-sm font-semibold text-foreground">{request.contactName || request.user?.name || "Customer"}</p>
+                      <p className="mt-1 text-sm text-muted">{request.contactPhone || request.user?.phone || "No mobile number"}</p>
+                      {request.shippingAddressSnapshot ? <div className="mt-3 text-sm leading-6 text-muted"><p>{request.shippingAddressSnapshot.line1}</p>{request.shippingAddressSnapshot.line2 ? <p>{request.shippingAddressSnapshot.line2}</p> : null}<p>{request.shippingAddressSnapshot.city}, {request.shippingAddressSnapshot.state} {request.shippingAddressSnapshot.postalCode}</p></div> : <p className="mt-3 text-sm text-error">No request address snapshot</p>}
+                    </div>
                   </aside>
+                </div>
+
+                <div className="border-t border-border/70 p-4 sm:p-6">
+                  <CustomRequestFulfillment
+                    requestId={request.id}
+                    estimateMinor={request.priceMinor}
+                    order={request.order}
+                    onUpdated={() => load(true)}
+                  />
                 </div>
 
                 <details className="group border-t border-border/70 bg-background/25 px-4 py-4 sm:px-6">

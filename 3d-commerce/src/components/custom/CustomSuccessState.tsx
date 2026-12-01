@@ -1,11 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { IconArrowRight, IconCheck } from "@tabler/icons-react";
+import { IconCheck } from "@tabler/icons-react";
 
-import type { CustomSubmission } from "./CustomForm";
+type CustomSubmission = {
+  requestId: string;
+  price: number;
+  categoryLabel: string;
+  bodyLabel: string;
+  sizeLabel: string;
+  frameLabel: string;
+};
 
-export function CustomSuccessState({ requestId, price, bodyLabel, headLabel, sizeLabel, frameLabel }: CustomSubmission) {
+export function CustomSuccessState({ requestId, price, categoryLabel, bodyLabel, sizeLabel, frameLabel }: CustomSubmission) {
   return (
     <section className="mx-auto flex min-h-[calc(100vh-5rem)] max-w-4xl items-center px-4 py-12 sm:px-6 lg:px-8">
       <div className="w-full rounded-[32px] border border-border bg-surface/60 p-6 text-center shadow-[0_30px_100px_rgba(0,0,0,0.28)] backdrop-blur-xl sm:p-10 lg:p-12">
@@ -20,13 +27,13 @@ export function CustomSuccessState({ requestId, price, bodyLabel, headLabel, siz
           Your custom request is with our team.
         </h1>
         <p className="mx-auto mt-4 max-w-2xl text-sm leading-7 text-muted">
-          Your reference photos and requirements have been securely submitted. We&apos;ll review the request and contact you with the next production step.
+          Your reference photos and requirements have been securely submitted. We&apos;ll review them and contact you on WhatsApp to confirm feasibility, the final price, shipping and payment.
         </p>
 
         <div className="mx-auto mt-8 grid max-w-3xl grid-cols-2 gap-3 sm:grid-cols-4">
           {[
-            ["Body", bodyLabel],
-            ["Head", headLabel],
+            ["Category", categoryLabel],
+            ["Style", bodyLabel === "Not applicable" ? frameLabel : bodyLabel],
             ["Size", sizeLabel],
             ["Estimate", `₹${price.toLocaleString("en-IN")}`],
           ].map(([label, value]) => (
@@ -46,13 +53,13 @@ export function CustomSuccessState({ requestId, price, bodyLabel, headLabel, siz
           <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-primary">What happens next</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <Step number="01" title="Team review" text="We review your references and requirements." />
-            <Step number="02" title="Production planning" text="We confirm the physical build details and production path." />
-            <Step number="03" title="Physical order" text="Once the build is ready to order, you can place the physical order and pay securely." />
+            <Step number="02" title="WhatsApp confirmation" text="We confirm the final price, delivery plan and payment details with you." />
+            <Step number="03" title="Payment & shipment" text="After payment is agreed, we arrange shipment and tracking appears in your account." />
           </div>
         </div>
 
         <Link href="/" className="mt-8 inline-flex items-center gap-2 rounded-xl bg-foreground px-5 py-3 text-xs font-semibold text-background transition hover:opacity-90">
-          Back to home <IconArrowRight size={15} />
+          Back to home
         </Link>
       </div>
     </section>

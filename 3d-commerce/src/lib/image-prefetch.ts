@@ -1,4 +1,5 @@
 import { resolveMediaUrl } from "@/lib/media-url";
+import { loadModelBuffer } from "@/lib/model-loader";
 
 const requested = new Set<string>();
 
@@ -30,8 +31,11 @@ export function prefetchProductPhotos(product: ProductMedia) {
   prefetchImages([product.image, ...(product.images ?? [])].map((value) => resolveMediaUrl(value)));
 }
 
-/** Warm photos only; model downloads start when the 3D tab opens. */
+/** Warm photos and the model after an intentional product selection. */
 export function prefetchProductMedia(product: ProductMedia) {
   if (typeof window === "undefined") return;
   prefetchProductPhotos(product);
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  const model = resolveMediaUrl(product.model);
+  if (!connection?.saveData && model) void loadModelBuffer(model).catch(() => undefined);
 }

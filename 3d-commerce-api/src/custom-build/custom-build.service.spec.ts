@@ -24,6 +24,7 @@ describe('CustomBuildService', () => {
       create: jest.fn(),
       update: jest.fn(),
     },
+    whatsAppOrderMessage: { upsert: jest.fn() },
   } as any;
   const notifications = { create: jest.fn() } as any;
   const storage = {} as any;
@@ -33,6 +34,12 @@ describe('CustomBuildService', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     prisma.$transaction.mockImplementation(async (fn: (tx: any) => Promise<any>) => fn(prisma));
+    prisma.$queryRaw.mockResolvedValue([{ id: 'locked' }]);
+    prisma.address.findFirst.mockResolvedValue({
+      id: 'a1', userId: 'u1', fullName: 'Test Customer', phone: '9876543210',
+      line1: '1 Test Street', line2: null, city: 'Delhi', state: 'Delhi',
+      postalCode: '110001', country: 'IN',
+    });
     shipping.quote.mockResolvedValue({ amountMinor: 10000, currency: "INR", ruleId: "flat-1", label: "Flat delivery" });
     service = new CustomBuildService(prisma, notifications, storage, shipping);
   });
@@ -51,6 +58,8 @@ describe('CustomBuildService', () => {
     notifications.create.mockResolvedValue(undefined);
 
     await expect(service.create('u1', {
+      submissionKey: 'submit-1',
+      shippingAddressId: 'a1',
       title: ' Custom Person ',
       requirements: '  Person, full body  ',
       dimensions: '15 cm',
@@ -90,6 +99,8 @@ describe('CustomBuildService', () => {
     notifications.create.mockResolvedValue(undefined);
 
     await service.create('u1', {
+      submissionKey: 'submit-2',
+      shippingAddressId: 'a1',
       title: 'Custom Person',
       requirements: 'Person, full body',
       category: 'person',
@@ -103,6 +114,101 @@ describe('CustomBuildService', () => {
       create: expect.objectContaining({ amountMinor: 1999 }),
       update: expect.objectContaining({ amountMinor: 1999 }),
     }));
+  });
+
+  it('snapshots the request phone and delivery address', async () => {
+    jest.spyOn(service as any, 'calculateConfiguredPrice').mockResolvedValue({
+      amountMinor: 59900,
+      currency: 'INR',
+      breakdown: [],
+    });
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', name: 'Test Customer', phone: null });
+    const request = { id: 'r1', userId: 'u1', media: [], quote: null };
+    prisma.customRequest.create.mockResolvedValue(request);
+    prisma.customRequestQuote.upsert.mockResolvedValue({});
+    prisma.customRequest.findUniqueOrThrow.mockResolvedValue(request);
+
+    await service.create('u1', {
+      submissionKey: 'submit-address', shippingAddressId: 'a1', title: 'Custom Person',
+      requirements: 'A model', category: 'person', sizeCm: 15,
+    } as any);
+
+    expect(prisma.address.findFirst).toHaveBeenCalledWith({ where: { id: 'a1', userId: 'u1' } });
+    expect(prisma.customRequest.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        contactName: 'Test Customer',
+        contactPhone: '9876543210',
+        shippingAddressSnapshot: expect.objectContaining({ postalCode: '110001', line1: '1 Test Street' }),
+      }),
+    }));
+  });
+
+  it('rejects a delivery address that is not owned by the customer', async () => {
+    jest.spyOn(service as any, 'calculateConfiguredPrice').mockResolvedValue({ amountMinor: 59900, currency: 'INR', breakdown: [] });
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1' });
+    prisma.address.findFirst.mockResolvedValueOnce(null);
+    await expect(service.create('u1', {
+      submissionKey: 'submit-wrong-address', shippingAddressId: 'other-address', title: 'Custom Person',
+      requirements: 'A model', category: 'person', sizeCm: 15,
+    } as any)).rejects.toThrow(/Delivery address not found/);
+    expect(prisma.customRequest.create).not.toHaveBeenCalled();
+  });
+
+  describe('manual custom payment', () => {
+    const snapshot = {
+      addressId: 'a1', fullName: 'Test Customer', phone: '9876543210', line1: '1 Test Street',
+      line2: null, city: 'Delhi', state: 'Delhi', postalCode: '110001', country: 'IN',
+    };
+    const request = {
+      id: 'r1', userId: 'u1', title: 'Custom Person', status: 'UNDER_REVIEW',
+      contactPhone: '9876543210', shippingAddressSnapshot: snapshot, order: null,
+    };
+
+    it('creates one captured manual-payment order with a pending shipment', async () => {
+      prisma.customRequest.findUnique.mockResolvedValue(request);
+      prisma.order.create.mockResolvedValue({
+        id: 'o1', orderNumber: 'ADV-2026-TEST', totalMinor: 75000, currency: 'INR',
+        payment: { provider: 'MANUAL', status: 'CAPTURED', amountMinor: 75000 },
+        shipment: { status: 'PENDING' },
+      });
+      prisma.customRequest.update.mockResolvedValue({ ...request, status: 'IN_PRODUCTION' });
+      prisma.customRequestQuote.upsert.mockResolvedValue({});
+      prisma.whatsAppOrderMessage.upsert.mockResolvedValue({});
+
+      const result = await service.confirmManualPayment('r1', { amountMinor: 75000, paymentReference: 'UPI-123' });
+
+      expect(result.order.id).toBe('o1');
+      expect(prisma.order.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'CONFIRMED', checkoutSource: 'CUSTOM', totalMinor: 75000,
+          payment: { create: expect.objectContaining({ provider: 'MANUAL', status: 'CAPTURED', methodDetail: 'UPI-123' }) },
+          shipment: { create: { status: 'PENDING' } },
+        }),
+      }));
+      expect(prisma.customRequest.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'IN_PRODUCTION', priceMinor: 75000 }),
+      }));
+    });
+
+    it('returns the existing paid order when confirmation is repeated with the same amount', async () => {
+      const order = { id: 'o1', payment: { provider: 'MANUAL', status: 'CAPTURED', amountMinor: 75000 }, shipment: { status: 'PENDING' } };
+      prisma.customRequest.findUnique.mockResolvedValue({ ...request, order });
+      await expect(service.confirmManualPayment('r1', { amountMinor: 75000 })).resolves.toEqual(
+        expect.objectContaining({ order, alreadyConfirmed: true }),
+      );
+      expect(prisma.order.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects cancelled requests and conflicting paid amounts', async () => {
+      prisma.customRequest.findUnique.mockResolvedValue({ ...request, status: 'CANCELLED' });
+      await expect(service.confirmManualPayment('r1', { amountMinor: 75000 })).rejects.toThrow(/Cancelled/);
+
+      prisma.customRequest.findUnique.mockResolvedValue({
+        ...request,
+        order: { id: 'o1', payment: { provider: 'MANUAL', status: 'CAPTURED', amountMinor: 75000 }, shipment: {} },
+      });
+      await expect(service.confirmManualPayment('r1', { amountMinor: 80000 })).rejects.toBeInstanceOf(ConflictException);
+    });
   });
 
   describe('height range pricing', () => {

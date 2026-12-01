@@ -20,7 +20,7 @@ import { AdminGuard } from '../auth/guards/admin.guard';
 import { CustomerAuthGuard } from '../auth/guards/customer-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { FileContentValidationService } from '../product-files/file-content-validation.service';
-import { ProductFileFormat } from '@prisma/client';
+import { Prisma, ProductFileFormat } from '@prisma/client';
 import { StorageService } from '../storage/storage.service';
 
 const REFERENCE_MIME_TYPES = new Set(['image/jpeg', 'image/png']);
@@ -79,6 +79,18 @@ export class CustomBuildFilesController {
       select: { id: true },
     });
     if (!request) throw new BadRequestException('Custom request not found');
+
+    const rawUploadKey = req.headers['x-upload-key'];
+    const uploadKey = Array.isArray(rawUploadKey) ? rawUploadKey[0] : rawUploadKey;
+    if (uploadKey && (!/^[a-zA-Z0-9._:-]+$/.test(uploadKey) || uploadKey.length > 160)) {
+      throw new BadRequestException('Invalid upload key');
+    }
+    if (uploadKey) {
+      const existing = await this.prisma.customRequestMedia.findFirst({
+        where: { customRequestId: requestId, clientUploadKey: uploadKey },
+      });
+      if (existing) return this.serialize(existing);
+    }
 
     const uploaded = await this.readMultipart(req, MAX_MODEL_FILE_SIZE);
 
@@ -180,6 +192,7 @@ export class CustomBuildFilesController {
         const created = await tx.customRequestMedia.create({
           data: {
             customRequestId: requestId,
+            clientUploadKey: uploadKey || null,
             originalName: uploaded.filename,
             storageKey: stored.storageKey,
             storageUrl: stored.storageUrl,
@@ -206,6 +219,16 @@ export class CustomBuildFilesController {
           requestId,
           cleanupError,
         });
+      }
+      if (
+        uploadKey &&
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        const existing = await this.prisma.customRequestMedia.findFirst({
+          where: { customRequestId: requestId, clientUploadKey: uploadKey },
+        });
+        if (existing) return this.serialize(existing);
       }
       throw error;
     }

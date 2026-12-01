@@ -126,7 +126,7 @@ export default function CareGuidePage() {
               <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">Everyday maintenance</p>
               <h2 id="instructions-heading" className="mt-2 font-serif text-3xl tracking-[-0.035em] sm:text-4xl">Five ways to protect your model</h2>
             </div>
-            <p className="max-w-xs text-sm leading-6 text-muted">From dusting to display and storage, here's how to care for your piece.</p>
+            <p className="max-w-xs text-sm leading-6 text-muted">From dusting to display and storage, here&apos;s how to care for your piece.</p>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {careItems.map(({ icon: Icon, category, title, body, avoid }, index) => (

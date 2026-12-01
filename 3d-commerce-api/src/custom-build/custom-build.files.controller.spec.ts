@@ -11,6 +11,7 @@ describe('CustomBuildFilesController', () => {
     },
     customRequestMedia: {
       findMany: jest.fn(),
+      findFirst: jest.fn(),
       create: jest.fn(),
     },
   };
@@ -55,6 +56,7 @@ describe('CustomBuildFilesController', () => {
     };
     const req = {
       user: { id: 'customer-1' },
+      headers: {},
       upload,
       // file() must be called on the Fastify request instance; detaching it
       // throws, reproducing the production HTTP 500 regression.
@@ -88,6 +90,19 @@ describe('CustomBuildFilesController', () => {
     await expect(controller.uploadReference(req as any, requestId))
       .resolves.toMatchObject({ originalName: 'figure.3mf' });
     expect(contentValidator.validate).not.toHaveBeenCalled();
+  });
+
+  it('returns the existing media row when an upload key is retried', async () => {
+    const req = fileRequest('portrait.png', 'image/png') as any;
+    req.headers['x-upload-key'] = 'draft-1:0';
+    prisma.customRequestMedia.findFirst.mockResolvedValueOnce({
+      id: 'media-existing', customRequestId: requestId, clientUploadKey: 'draft-1:0',
+      originalName: 'portrait.png', fileSize: BigInt(11),
+    });
+
+    await expect(controller.uploadReference(req, requestId)).resolves.toMatchObject({ id: 'media-existing' });
+    expect(req.file).not.toHaveBeenCalled();
+    expect(storage.saveCustomRequestFile).not.toHaveBeenCalled();
   });
 
   it('rejects an invalid multipart field instead of storing a file', async () => {

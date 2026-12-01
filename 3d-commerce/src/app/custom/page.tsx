@@ -1,18 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import {
-  IconArrowRight,
   IconBrandWhatsapp,
   IconPackage,
   IconMessageCircle,
 } from "@tabler/icons-react";
 
 import { Navbar } from "@/components/layout/SiteNavbar";
-import { CustomForm, type CustomSubmission } from "@/components/custom/CustomForm";
-import { CustomSuccessState } from "@/components/custom/CustomSuccessState";
+import { CustomForm } from "@/components/custom/CustomForm";
+import { getCustomRequestDraft, saveCustomRequestDraft, type CustomRequestDraft } from "@/components/custom/customRequestDraft";
 import { Reviews } from "@/components/home/Reviews";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { absoluteUrl } from "@/lib/site";
@@ -27,8 +27,23 @@ const whatsappUrl = whatsappNumber
 
 export default function CustomPage() {
   const [body, setBody] = useState("full");
-  const [head, setHead] = useState("bobble");
-  const [submission, setSubmission] = useState<CustomSubmission | null>(null);
+  const [editDraft, setEditDraft] = useState<CustomRequestDraft | null>(null);
+  const [formKey, setFormKey] = useState("new");
+  const router = useRouter();
+
+  useEffect(() => {
+    const draftId = new URLSearchParams(window.location.search).get("draft");
+    const saved = getCustomRequestDraft(draftId);
+    if (!saved || !draftId) return;
+    setBody(saved.bodyType ?? "full");
+    setEditDraft(saved);
+    setFormKey(draftId);
+  }, []);
+
+  function reviewRequest(draft: CustomRequestDraft) {
+    const draftId = saveCustomRequestDraft(draft);
+    router.push(`/custom/confirm?draft=${encodeURIComponent(draftId)}`);
+  }
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -68,13 +83,6 @@ export default function CustomPage() {
       <main id="main-content" className="relative isolate overflow-x-clip pt-20 sm:pt-24">
         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[700px] bg-[radial-gradient(circle_at_72%_8%,rgb(from var(--primary) r g b / 0.10),transparent_34%),radial-gradient(circle_at_18%_18%,rgb(from var(--foreground) r g b / 0.035),transparent_28%)]" />
 
-        {submission ? (
-          <>
-            <CustomSuccessState {...submission} />
-            <CustomPageSupport />
-          </>
-        ) : (
-          <>
             <section id="custom-request" className="mx-auto max-w-[1440px] px-4 pb-8 sm:px-6 lg:px-10">
               <div className="mx-auto max-w-4xl py-6 text-center sm:py-12">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-primary">Custom studio</p>
@@ -82,16 +90,16 @@ export default function CustomPage() {
                   Made for you, not from a template.
                 </h1>
                 <p className="mx-auto mt-4 max-w-2xl text-sm leading-7 text-muted sm:text-base">
-                  Made for you, not from a template: send us your photos and requirements and we’ll review the idea, prepare the 3D model, make the physical piece, and help arrange delivery.
+                  Choose a category and size to see an estimate, then share clear photos. A 3D file is welcome but optional. We review every request before confirming the final price on WhatsApp.
                 </p>
               </div>
 
               <CustomForm
+                key={formKey}
                 body={body}
                 onBodyChange={setBody}
-                head={head}
-                onHeadChange={setHead}
-                onSubmit={setSubmission}
+                initialDraft={editDraft}
+                onSubmit={reviewRequest}
               />
             </section>
 
@@ -105,14 +113,13 @@ export default function CustomPage() {
 
                 <div className="mt-8 grid gap-3 md:grid-cols-3">
                   {[
-                    ["01", "Share", "Upload clear photos and tell us the size, style, and any important details."],
-                    ["02", "We create", "Our team prepares the 3D model and plans the physical production."],
-                    ["03", "We deliver", "After the build is confirmed, we process the physical order and arrange delivery."],
-                  ].map(([number, title, text]) => (
-                    <div key={number} className="rounded-2xl border border-border bg-background/55 p-5">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-[11px] font-semibold text-primary">{number}</div>
-                      <h3 className="mt-5 text-sm font-semibold">{title}</h3>
-                      <p className="mt-2 text-xs leading-5 text-muted">{text}</p>
+                    ["Share your idea", "Choose a size, upload clear photos and add any important details."],
+                    ["Review on WhatsApp", "We check feasibility and confirm the final price and delivery plan with you."],
+                    ["Pay and track", "After you agree and pay, we arrange shipment and add tracking to your account."],
+                  ].map(([title, text]) => (
+                    <div key={title} className="surface rounded-2xl bg-background/55 p-5">
+                      <h3 className="text-base font-semibold text-primary">{title}</h3>
+                      <p className="mt-2 text-sm leading-6 text-muted">{text}</p>
                     </div>
                   ))}
                 </div>
@@ -122,8 +129,6 @@ export default function CustomPage() {
             <Reviews />
 
             <CustomPageSupport />
-          </>
-        )}
       </main>
     </div>
   );
@@ -142,7 +147,7 @@ function CustomPageSupport() {
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
               <Button href="/contact" variant="primary" size="md">
-                Contact us <IconArrowRight size={15} />
+                Contact us
               </Button>
               {whatsappUrl ? (
                 <a href={whatsappUrl} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center gap-2 rounded-full border border-border bg-background px-5 text-xs font-semibold transition hover:border-primary hover:text-primary">

@@ -18,6 +18,8 @@ import { ShippingService } from "../shipping/shipping.service";
 import { DEFAULT_GST_RATE_BPS } from "../pricing/pricing.service";
 import { CreateCustomRequestDto } from "./dto/create-custom-request.dto";
 import { CustomPricingDto } from "./dto/custom-pricing.dto";
+import { ConfirmCustomPaymentDto } from "./dto/confirm-custom-payment.dto";
+import { normalizeWhatsAppPhone, queueWhatsAppOrder } from "../notifications/whatsapp-order";
 
 type CustomPricingInput = Pick<
   CustomPricingDto,
@@ -444,11 +446,43 @@ export class CustomBuildService {
   }
 
   async create(userId: string, dto: CreateCustomRequestDto) {
+    const existing = await this.prisma.customRequest.findUnique({
+      where: { submissionKey: dto.submissionKey },
+      include: { media: true, quote: true, order: true },
+    });
+    if (existing) {
+      if (existing.userId !== userId) throw new ConflictException("Submission key is already in use");
+      return existing;
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true },
+      select: { id: true, name: true, phone: true },
     });
     if (!user) throw new NotFoundException("User not found");
+
+    const address = await this.prisma.address.findFirst({
+      where: { id: dto.shippingAddressId, userId },
+    });
+    if (!address) throw new NotFoundException("Delivery address not found");
+    if (!normalizeWhatsAppPhone(address.phone, address.country)) {
+      throw new BadRequestException("Enter a valid WhatsApp mobile number for the delivery address");
+    }
+    if (["IN", "INDIA"].includes(address.country.trim().toUpperCase()) && !/^\d{6}$/.test(address.postalCode.trim())) {
+      throw new BadRequestException("Enter a valid 6-digit delivery PIN code");
+    }
+
+    const shippingAddressSnapshot = {
+      addressId: address.id,
+      fullName: address.fullName,
+      phone: address.phone,
+      line1: address.line1,
+      line2: address.line2,
+      city: address.city,
+      state: address.state,
+      postalCode: address.postalCode,
+      country: address.country,
+    };
 
     const configured = await this.calculateConfiguredPrice(dto);
     const sizeLabel = `${dto.sizeCm} cm`;
@@ -467,12 +501,16 @@ export class CustomBuildService {
       const request = await tx.customRequest.create({
         data: {
           userId,
+          submissionKey: dto.submissionKey,
           title: dto.title.trim(),
           requirements,
           dimensions: dto.dimensions?.trim() || sizeLabel,
           preferredMaterial: dto.preferredMaterial?.trim() || null,
           preferredScale: dto.preferredScale?.trim() || sizeLabel,
           notes: dto.notes?.trim() || null,
+          contactName: address.fullName || user.name,
+          contactPhone: address.phone || user.phone,
+          shippingAddressSnapshot,
           category: dto.category,
           bodyType: dto.bodyType ?? null,
           headType: dto.headType ?? null,
@@ -514,8 +552,8 @@ export class CustomBuildService {
     try {
       await this.notifications.create(userId, {
         type: NotificationType.CUSTOM_REQUEST_SUBMITTED,
-        title: "Custom build saved",
-        message: `Your custom build “${pricedRequest.title}” is ready for payment.`,
+        title: "Custom request submitted",
+        message: `Your custom request “${pricedRequest.title}” is under review. We’ll contact you on WhatsApp before payment.`,
         entityType: "CUSTOM_REQUEST",
         entityId: pricedRequest.id,
       });
@@ -524,6 +562,120 @@ export class CustomBuildService {
     }
 
     return pricedRequest;
+  }
+
+  async confirmManualPayment(id: string, dto: ConfirmCustomPaymentDto) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "CustomRequest" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      if (locked.length === 0) throw new NotFoundException("Custom request not found");
+
+      const request = await tx.customRequest.findUnique({
+        where: { id },
+        include: { order: { include: { payment: true, shipment: true } } },
+      });
+      if (!request) throw new NotFoundException("Custom request not found");
+      if (request.status === "CANCELLED") {
+        throw new BadRequestException("Cancelled custom requests cannot be marked as paid");
+      }
+
+      if (request.order) {
+        const paid = request.order.payment;
+        if (
+          paid?.provider === "MANUAL" &&
+          paid.status === "CAPTURED" &&
+          paid.amountMinor === dto.amountMinor
+        ) {
+          return { request, order: request.order, alreadyConfirmed: true };
+        }
+        if (paid?.status === "CAPTURED" && paid.amountMinor !== dto.amountMinor) {
+          throw new ConflictException("Payment was already recorded with a different amount");
+        }
+        throw new ConflictException("This custom request already has an active order");
+      }
+
+      const snapshot = request.shippingAddressSnapshot;
+      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+        throw new BadRequestException("The custom request is missing a delivery address");
+      }
+      if (!request.contactPhone?.trim()) {
+        throw new BadRequestException("The custom request is missing a WhatsApp number");
+      }
+
+      const now = new Date();
+      const order = await tx.order.create({
+        data: {
+          orderNumber: `ADV-${now.getFullYear()}-${randomBytes(4).toString("hex").toUpperCase()}`,
+          checkoutSource: "CUSTOM",
+          userId: request.userId,
+          status: "CONFIRMED",
+          currency: "INR",
+          // The admin enters the final amount agreed with the customer on
+          // WhatsApp. It is the all-inclusive recorded total for this order.
+          subtotalMinor: dto.amountMinor,
+          discountMinor: 0,
+          shippingMinor: 0,
+          taxMinor: 0,
+          totalMinor: dto.amountMinor,
+          shippingAddressSnapshot: snapshot as Prisma.InputJsonValue,
+          whatsappPhone: request.contactPhone,
+          whatsappOptedInAt: now,
+          customRequest: { connect: { id: request.id } },
+          payment: {
+            create: {
+              provider: "MANUAL",
+              status: "CAPTURED",
+              amountMinor: dto.amountMinor,
+              currency: "INR",
+              method: "whatsapp",
+              methodDetail: dto.paymentReference?.trim() || null,
+              paidAt: now,
+            },
+          },
+          shipment: { create: { status: "PENDING" } },
+        },
+        include: { payment: true, shipment: true },
+      });
+
+      const updatedRequest = await tx.customRequest.update({
+        where: { id: request.id },
+        data: {
+          status: "IN_PRODUCTION",
+          priceMinor: dto.amountMinor,
+          priceCurrency: "INR",
+          pricedAt: now,
+        },
+      });
+      await tx.customRequestQuote.upsert({
+        where: { customRequestId: request.id },
+        create: { customRequestId: request.id, currency: "INR", amountMinor: dto.amountMinor },
+        update: { currency: "INR", amountMinor: dto.amountMinor },
+      });
+      await queueWhatsAppOrder(tx, order, "CONFIRMED");
+
+      return { request: updatedRequest, order, alreadyConfirmed: false };
+    }, { timeout: 15_000, maxWait: 5_000 });
+
+    if (!result.alreadyConfirmed) {
+      try {
+        await this.notifications.create(result.request.userId, {
+          type: NotificationType.ORDER_CONFIRMED,
+          title: "Custom payment confirmed",
+          message: `Payment for order ${result.order.orderNumber} has been recorded. Shipment tracking will appear after dispatch.`,
+          entityType: "ORDER",
+          entityId: result.order.id,
+        });
+      } catch (error) {
+        console.error("Custom payment saved but notification failed", {
+          requestId: id,
+          orderId: result.order.id,
+          error,
+        });
+      }
+    }
+
+    return result;
   }
 
 
