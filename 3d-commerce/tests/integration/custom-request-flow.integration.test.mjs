@@ -44,3 +44,18 @@ test("confirmation URLs are excluded from search indexing", async () => {
   assert.match(layout, /index: false/);
   assert.match(layout, /follow: false/);
 });
+
+test("custom request workflow keeps phone and tablet layouts touch-safe", async () => {
+  const form = await readFile(new URL("src/components/custom/CustomForm.tsx", root), "utf8");
+  const uploads = await readFile(new URL("src/components/custom/CustomUploadZone.tsx", root), "utf8");
+  const confirmation = await readFile(new URL("src/components/custom/CustomRequestConfirmation.tsx", root), "utf8");
+  const account = await readFile(new URL("src/app/account/custom-requests/[id]/page.tsx", root), "utf8");
+  const admin = await readFile(new URL("src/components/admin/CustomRequestFulfillment.tsx", root), "utf8");
+
+  assert.match(form, /wide:grid-cols-\[minmax\(0,1\.08fr\)_minmax\(440px,0\.92fr\)\]/);
+  assert.match(form, /pr-16[\s\S]*sm:pr-0/);
+  assert.match(uploads, /h-11 w-11/);
+  assert.match(confirmation, /xl:grid-cols-\[minmax\(0,1fr\)_minmax\(0,0\.72fr\)\]/);
+  assert.match(account, /xl:grid-cols-\[minmax\(0,1fr\)_360px\]/);
+  assert.match(admin, /w-full[\s\S]*sm:w-auto/);
+});

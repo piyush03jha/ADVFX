@@ -18,13 +18,13 @@ export function AccountShell({
       <div className="relative mx-auto w-full max-w-[1440px] px-4 pb-16 pt-24 sm:px-6 sm:pb-20 sm:pt-28 lg:px-8 lg:pb-24 lg:pt-32">
         <header className="mb-7 flex flex-col justify-between gap-5 border-b border-white/[0.07] pb-6 sm:mb-9 sm:flex-row sm:items-end sm:pb-7">
           <div className="min-w-0">
-            <h1 className="font-serif text-4xl tracking-[-0.05em] text-foreground sm:text-5xl lg:text-6xl">{title}</h1>
+            <h1 className="break-words font-serif text-4xl tracking-[-0.05em] text-foreground sm:text-5xl lg:text-6xl">{title}</h1>
             {description && (
-              <p className="mt-2 max-w-2xl text-xs leading-5 text-muted sm:text-sm sm:leading-6">{description}</p>
+              <p className="mt-2 max-w-2xl text-base leading-7 text-muted">{description}</p>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 self-start text-[9px] font-medium uppercase tracking-[0.16em] text-muted sm:self-auto">
+          <div className="flex shrink-0 items-center gap-2 self-start text-xs font-medium uppercase tracking-[0.16em] text-muted sm:self-auto">
             <span className="h-1.5 w-1.5 rounded-full bg-primary" />
             Account dashboard
           </div>

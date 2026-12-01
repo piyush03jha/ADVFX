@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { IconCheck, IconCreditCard, IconTruck } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconCreditCard, IconTruck } from "@tabler/icons-react";
 
 import { COURIER_OPTIONS, knownCourier, shipmentTrackingUrl } from "@/lib/shipment-tracking";
 
@@ -114,7 +114,7 @@ export function CustomRequestFulfillment({
   }
 
   return (
-    <section className="surface-inset rounded-2xl p-4">
+    <section className="surface-inset min-w-0 rounded-2xl p-3 sm:p-4">
       <div className="flex items-center gap-2 text-primary">
         {paid ? <IconTruck size={18} /> : <IconCreditCard size={18} />}
         <h3 className="text-sm font-semibold">Payment & shipment</h3>
@@ -128,10 +128,10 @@ export function CustomRequestFulfillment({
             <Field label="Payment reference (optional)" value={reference} onChange={setReference} />
           </div>
           <label className="flex items-start gap-3 text-sm leading-6 text-foreground">
-            <input type="checkbox" checked={paymentConfirmed} onChange={(event) => setPaymentConfirmed(event.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
+            <input type="checkbox" checked={paymentConfirmed} onChange={(event) => setPaymentConfirmed(event.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-primary" />
             I confirm the customer&apos;s payment has been received for the final amount above.
           </label>
-          <button type="button" onClick={() => void recordPayment()} disabled={busy !== null || !paymentConfirmed} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"><IconCheck size={16} />{busy === "payment" ? "Recording payment…" : "Record payment received"}</button>
+          <button type="button" onClick={() => void recordPayment()} disabled={busy !== null || !paymentConfirmed} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"><IconCheck size={16} />{busy === "payment" ? "Recording payment…" : "Record payment received"}</button>
         </div>
       ) : (
         <div className="mt-4 space-y-4">
@@ -139,7 +139,7 @@ export function CustomRequestFulfillment({
             Payment received · ₹{((order?.totalMinor ?? 0) / 100).toLocaleString("en-IN")}
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm font-medium text-foreground">Delivery partner
+            <label className="min-w-0 text-sm font-medium text-foreground">Delivery partner
               <input list={`couriers-${requestId}`} value={shipment.carrier} onChange={(event) => {
                 const carrier = event.target.value;
                 setShipment((current) => ({ ...current, carrier, trackingUrl: knownCourier(carrier)?.url ?? "" }));
@@ -148,15 +148,18 @@ export function CustomRequestFulfillment({
             </label>
             <Field label="Shipment / tracking ID" value={shipment.trackingNumber} onChange={(value) => setShipment((current) => ({ ...current, trackingNumber: value }))} />
             {!knownCourier(shipment.carrier) && shipment.carrier ? <Field label="Official tracking URL" value={shipment.trackingUrl} onChange={(value) => setShipment((current) => ({ ...current, trackingUrl: value }))} wide /> : null}
-            <label className="text-sm font-medium text-foreground sm:col-span-2">Shipment status
-              <select value={shipment.status} onChange={(event) => setShipment((current) => ({ ...current, status: event.target.value }))} className="field mt-1.5 h-11 w-full rounded-xl bg-background px-3 text-base">
-                {['LABEL_CREATED', 'SHIPPED', 'IN_TRANSIT', 'DELIVERED', 'EXCEPTION'].map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ').toLowerCase().replace(/(^|\s)\S/g, (value) => value.toUpperCase())}</option>)}
-              </select>
+            <label className="min-w-0 text-sm font-medium text-foreground sm:col-span-2">Shipment status
+              <span className="relative mt-1.5 block">
+                <select value={shipment.status} onChange={(event) => setShipment((current) => ({ ...current, status: event.target.value }))} className="field h-11 w-full appearance-none rounded-xl bg-background px-3 pr-10 text-base">
+                  {['LABEL_CREATED', 'SHIPPED', 'IN_TRANSIT', 'DELIVERED', 'EXCEPTION'].map((status) => <option key={status} value={status}>{status.replaceAll('_', ' ').toLowerCase().replace(/(^|\s)\S/g, (value) => value.toUpperCase())}</option>)}
+                </select>
+                <IconChevronDown aria-hidden="true" size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+              </span>
             </label>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => void saveShipment()} disabled={busy !== null} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"><IconCheck size={16} />{busy === "shipment" ? "Saving tracking…" : "Save shipment tracking"}</button>
-            {order ? <Link href={`/admin/orders/${order.id}`} className="text-sm font-semibold text-primary hover:text-primary-hover">Open full fulfilment details</Link> : null}
+          <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            <button type="button" onClick={() => void saveShipment()} disabled={busy !== null} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"><IconCheck size={16} />{busy === "shipment" ? "Saving tracking…" : "Save shipment tracking"}</button>
+            {order ? <Link href={`/admin/orders/${order.id}`} className="inline-flex min-h-11 items-center justify-center text-center text-sm font-semibold text-primary hover:text-primary-hover">Open full fulfilment details</Link> : null}
           </div>
         </div>
       )}
@@ -168,5 +171,5 @@ export function CustomRequestFulfillment({
 }
 
 function Field({ label, value, onChange, inputMode, wide }: { label: string; value: string; onChange: (value: string) => void; inputMode?: "decimal"; wide?: boolean }) {
-  return <label className={`text-sm font-medium text-foreground ${wide ? "sm:col-span-2" : ""}`}>{label}<input value={value} onChange={(event) => onChange(event.target.value)} inputMode={inputMode} className="field mt-1.5 h-11 w-full rounded-xl bg-background px-3 text-base" /></label>;
+  return <label className={`min-w-0 text-sm font-medium text-foreground ${wide ? "sm:col-span-2" : ""}`}>{label}<input value={value} onChange={(event) => onChange(event.target.value)} inputMode={inputMode} className="field mt-1.5 h-11 w-full min-w-0 rounded-xl bg-background px-3 text-base" /></label>;
 }

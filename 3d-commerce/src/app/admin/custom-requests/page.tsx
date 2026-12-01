@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  IconChevronDown,
   IconDownload,
   IconEye,
   IconFile,
@@ -127,7 +128,7 @@ function FileCard({ requestId, file }: { requestId: string; file: CustomerFile }
             <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-surface">
               <IconFile size={27} stroke={1.5} />
             </span>
-            <span className="text-[10px] font-semibold uppercase tracking-[0.15em]">
+            <span className="text-xs font-semibold uppercase tracking-[0.15em]">
               {file.originalName.split(".").pop()?.slice(0, 8) || "File"} file
             </span>
           </div>
@@ -138,16 +139,16 @@ function FileCard({ requestId, file }: { requestId: string; file: CustomerFile }
         </span>
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
-        <p className="truncate text-xs font-semibold text-foreground" title={file.originalName}>{file.originalName}</p>
-        <p className="text-[10px] text-muted">{formatSize(file.fileSize)}</p>
+        <p className="truncate text-sm font-semibold text-foreground" title={file.originalName}>{file.originalName}</p>
+        <p className="text-xs text-muted">{formatSize(file.fileSize)}</p>
         <div className="mt-auto flex gap-2 pt-1">
           {image && (
-            <a href={url} target="_blank" rel="noopener noreferrer" className="flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border px-2 text-[11px] font-semibold text-foreground hover:border-primary/50 hover:bg-surface">
+            <a href={url} target="_blank" rel="noopener noreferrer" className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border px-2 text-sm font-semibold text-foreground hover:border-primary/50 hover:bg-surface">
               <IconEye size={15} stroke={1.7} />
               View
             </a>
           )}
-          <a href={url + "?download=1"} className="flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-[11px] font-semibold text-white transition hover:opacity-90">
+          <a href={url + "?download=1"} className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-2 text-sm font-semibold text-white transition hover:opacity-90">
             <IconDownload size={15} stroke={1.8} />
             Download
           </a>
@@ -258,7 +259,7 @@ export default function AdminCustomRequestsPage() {
             type="button"
             onClick={() => void load(true)}
             disabled={refreshing || loading}
-            className="flex min-h-10 items-center gap-2 rounded-xl border border-border bg-background/65 px-4 text-xs font-semibold text-foreground transition hover:border-primary/50 disabled:opacity-50"
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-background/65 px-4 text-sm font-semibold text-foreground transition hover:border-primary/50 disabled:opacity-50 sm:w-auto"
           >
             <IconRefresh size={16} className={refreshing ? "animate-spin" : ""} />
             {refreshing ? "Refreshing…" : "Refresh requests"}
@@ -272,8 +273,8 @@ export default function AdminCustomRequestsPage() {
         <StatTile label="With references" value={withReferences} description="Customer files available" />
       </section>
 
-      <section className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface/50 p-3 sm:p-4" aria-label="Filter requests">
-        <label className="relative min-w-[210px] flex-1">
+      <section className="mt-6 flex flex-col items-stretch gap-3 rounded-2xl border border-border bg-surface/50 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:p-4" aria-label="Filter requests">
+        <label className="relative w-full min-w-0 flex-1 sm:min-w-[210px]">
           <IconSearch size={17} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
           <span className="sr-only">Search customer requests</span>
           <input
@@ -284,18 +285,19 @@ export default function AdminCustomRequestsPage() {
             className="h-11 w-full rounded-xl border border-border bg-background pl-10 pr-3 text-sm text-foreground outline-none placeholder:text-muted focus:border-primary/50"
           />
         </label>
-        <label>
+        <label className="relative w-full sm:w-auto">
           <span className="sr-only">Filter by status</span>
-          <select value={status} onChange={(event) => setStatus(event.target.value)} className="h-11 min-w-40 rounded-xl border border-border bg-background px-3 text-xs text-foreground outline-none focus:border-primary/50">
+          <select value={status} onChange={(event) => setStatus(event.target.value)} className="h-11 w-full appearance-none rounded-xl border border-border bg-background px-3 pr-10 text-sm text-foreground outline-none focus:border-primary/50 sm:min-w-40">
             <option value="">All statuses</option>
             {STATUSES.map((value) => <option key={value} value={value}>{label(value)}</option>)}
           </select>
+          <IconChevronDown aria-hidden="true" size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
         </label>
-        <p className="ml-auto text-xs text-muted">{visible.length} shown</p>
+        <p className="text-sm text-muted sm:ml-auto">{visible.length} shown</p>
       </section>
 
-      {error && <p role="alert" className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300">{error}</p>}
-      {notice && <p role="status" className="mt-4 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-300">{notice}</p>}
+      {error && <p role="alert" className="mt-4 break-words rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">{error}</p>}
+      {notice && <p role="status" className="mt-4 break-words rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300">{notice}</p>}
 
       {loading ? (
         <div className="mt-6 space-y-4" aria-busy="true">
@@ -315,7 +317,7 @@ export default function AdminCustomRequestsPage() {
                 <div className="flex flex-col gap-4 border-b border-border/70 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-6">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className={`inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold ${statusStyle(request.status)}`}>
+                      <span className={`inline-flex rounded-full border px-2.5 py-1 text-sm font-semibold ${statusStyle(request.status)}`}>
                         {label(request.status)}
                       </span>
                       <span className="font-mono text-[10px] text-muted">#{request.id.slice(-9)}</span>
@@ -328,21 +330,24 @@ export default function AdminCustomRequestsPage() {
                       <span>{formatDate(request.createdAt)}</span>
                     </div>
                   </div>
-                  <div className="flex min-w-[160px] flex-col gap-1 sm:items-end">
-                    <label htmlFor={`status-${request.id}`} className="text-[10px] font-semibold uppercase tracking-[0.13em] text-muted">Update status</label>
-                    <select
-                      id={`status-${request.id}`}
-                      value={request.status}
-                      onChange={(event) => void updateStatus(request.id, event.target.value)}
-                      disabled={updatingId !== null || (NEXT[request.status] ?? []).length === 0}
-                      className="h-10 max-w-full rounded-xl border border-border bg-background px-3 text-xs font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <option value={request.status}>{label(request.status)}</option>
-                      {(NEXT[request.status] ?? []).map((nextStatus) => (
-                        <option key={nextStatus} value={nextStatus}>{label(nextStatus)}</option>
-                      ))}
-                    </select>
-                    {updatingId === request.id && <span className="text-[10px] text-muted">Saving status…</span>}
+                  <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto sm:min-w-[160px] sm:items-end">
+                    <label htmlFor={`status-${request.id}`} className="text-sm font-semibold text-muted">Update status</label>
+                    <div className="relative w-full">
+                      <select
+                        id={`status-${request.id}`}
+                        value={request.status}
+                        onChange={(event) => void updateStatus(request.id, event.target.value)}
+                        disabled={updatingId !== null || (NEXT[request.status] ?? []).length === 0}
+                        className="h-11 w-full appearance-none rounded-xl border border-border bg-background px-3 pr-10 text-sm font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <option value={request.status}>{label(request.status)}</option>
+                        {(NEXT[request.status] ?? []).map((nextStatus) => (
+                          <option key={nextStatus} value={nextStatus}>{label(nextStatus)}</option>
+                        ))}
+                      </select>
+                      <IconChevronDown aria-hidden="true" size={16} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+                    </div>
+                    {updatingId === request.id && <span className="text-xs text-muted">Saving status…</span>}
                   </div>
                 </div>
 
@@ -386,11 +391,11 @@ export default function AdminCustomRequestsPage() {
                         </p>
                       </div>
                     )}
-                    <div className="rounded-2xl border border-border bg-background/55 p-4">
-                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">WhatsApp & delivery</p>
+                    <div className="min-w-0 rounded-2xl border border-border bg-background/55 p-4">
+                      <p className="text-sm font-semibold text-muted">WhatsApp & delivery</p>
                       <p className="mt-2 text-sm font-semibold text-foreground">{request.contactName || request.user?.name || "Customer"}</p>
-                      <p className="mt-1 text-sm text-muted">{request.contactPhone || request.user?.phone || "No mobile number"}</p>
-                      {request.shippingAddressSnapshot ? <div className="mt-3 text-sm leading-6 text-muted"><p>{request.shippingAddressSnapshot.line1}</p>{request.shippingAddressSnapshot.line2 ? <p>{request.shippingAddressSnapshot.line2}</p> : null}<p>{request.shippingAddressSnapshot.city}, {request.shippingAddressSnapshot.state} {request.shippingAddressSnapshot.postalCode}</p></div> : <p className="mt-3 text-sm text-error">No request address snapshot</p>}
+                      <p className="mt-1 break-all text-sm text-muted">{request.contactPhone || request.user?.phone || "No mobile number"}</p>
+                      {request.shippingAddressSnapshot ? <div className="mt-3 min-w-0 break-words text-sm leading-6 text-muted"><p className="break-words">{request.shippingAddressSnapshot.line1}</p>{request.shippingAddressSnapshot.line2 ? <p className="break-words">{request.shippingAddressSnapshot.line2}</p> : null}<p className="break-words">{request.shippingAddressSnapshot.city}, {request.shippingAddressSnapshot.state} {request.shippingAddressSnapshot.postalCode}</p></div> : <p className="mt-3 text-sm text-error">No request address snapshot</p>}
                     </div>
                   </aside>
                 </div>

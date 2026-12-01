@@ -353,12 +353,12 @@ export function CustomForm({
         <span className="text-foreground">Custom</span>
       </div>
 
-      <div className="surface grid overflow-hidden rounded-[20px] bg-surface/80 sm:rounded-[24px] desk:backdrop-blur-xl desk:grid-cols-[minmax(0,1.08fr)_minmax(440px,0.92fr)]">
-        <div className="relative flex min-h-0 flex-col bg-surface p-3 sm:p-4 desk:h-[calc(100svh-120px)] desk:max-h-[820px] desk:min-h-[620px]">
-          {/* Every child is absolutely positioned, so below the desk breakpoint
+      <div className="surface grid overflow-hidden rounded-[20px] bg-surface/80 sm:rounded-[24px] wide:grid-cols-[minmax(0,1.08fr)_minmax(440px,0.92fr)] wide:backdrop-blur-xl">
+        <div className="relative flex min-h-0 flex-col bg-surface p-3 sm:p-4 wide:h-[calc(100svh-120px)] wide:max-h-[820px]">
+          {/* Every child is absolutely positioned, so below the desktop breakpoint
               (where the parent has no fixed height) this box collapsed to 0.
               Give it an explicit height on phones/tablets. */}
-          <div className="relative min-h-[260px] flex-1 overflow-hidden rounded-[18px] border border-border bg-surface-elevated sm:min-h-[340px] desk:min-h-0">
+          <div className="relative min-h-[260px] flex-1 overflow-hidden rounded-[18px] border border-border bg-surface-elevated sm:min-h-[340px] wide:min-h-0">
             {displayedPreviewImage ? <img src={displayedPreviewImage} alt={displayedPreviewLabel} className="absolute inset-0 h-full w-full object-contain transition duration-500" /> : <div className="absolute inset-0 flex items-center justify-center text-sm uppercase tracking-[0.12em] text-muted">{selectedCategory?.name ?? "Custom studio"}</div>}
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-foreground/35 via-transparent to-foreground/5" />
             <div className="absolute left-4 top-4 rounded-full border border-white/15 bg-foreground/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-foreground/80 backdrop-blur-md">
@@ -377,7 +377,7 @@ export function CustomForm({
 
         </div>
 
-        <div className="flex flex-col bg-surface/80 p-4 sm:p-7 desk:max-h-[calc(100svh-120px)] desk:overflow-y-auto desk:p-9">
+        <div className="flex flex-col bg-surface/80 p-4 sm:p-7 wide:max-h-[calc(100svh-120px)] wide:overflow-y-auto wide:p-9">
           <div className="border-b border-border pb-5">
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">
               Custom creation studio
@@ -392,14 +392,14 @@ export function CustomForm({
 
           <div className="mt-6 space-y-6">
             <CompactSection label="What would you like to create?" hint={selectedCategory.name}>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 sm:grid-cols-3">
                 {displayCategories.map((option) => (
                   <button
                     key={option.id}
                     type="button"
                     onClick={() => selectCategory(option.slug)}
                     aria-pressed={category === option.slug}
-                    className={`group overflow-hidden rounded-2xl border text-left transition ${category === option.slug ? "border-primary/70 bg-primary/[0.07]" : "border-border bg-surface hover:border-primary/35 hover:bg-surface-hover"}`}
+                    className={`group min-w-0 overflow-hidden rounded-2xl border text-left transition ${category === option.slug ? "border-primary/70 bg-primary/[0.07]" : "border-border bg-surface hover:border-primary/35 hover:bg-surface-hover"}`}
                   >
                     <div className="relative aspect-[4/3] overflow-hidden bg-surface-elevated">
                       {resolveMediaUrl(option.imageUrl) ? <img src={resolveMediaUrl(option.imageUrl)!} alt="" className="h-full w-full object-cover opacity-80 transition duration-500 group-hover:scale-105" /> : <div className="flex h-full items-center justify-center text-[9px] uppercase tracking-[0.12em] text-muted">No image</div>}
@@ -411,7 +411,7 @@ export function CustomForm({
                     </div>
                     <div className="p-3">
                       <p className="text-sm font-semibold">{option.name}</p>
-                      <p className="mt-1 text-xs leading-5 text-muted">{option.description ?? ""}</p>
+                      <p className="mt-1 break-words text-xs leading-5 text-muted">{option.description ?? ""}</p>
                     </div>
                   </button>
                 ))}
@@ -450,7 +450,7 @@ export function CustomForm({
             {isPerson ? (
               <>
                 <CompactSection label="Type">
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
                     {configuredCategory?.options.filter((option) => option.section === "body").map((option) => (
                       <SelectionButton
                         key={option.id}
@@ -466,7 +466,7 @@ export function CustomForm({
                 </CompactSection>
                 {(configuredCategory?.options.some((option) => option.section === "frame")) ? (
                   <CompactSection label="Who is in the model?">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
                       {configuredCategory.options.filter((option) => option.section === "frame").map((option) => (
                         <SelectionButton
                           key={option.id}
@@ -497,7 +497,7 @@ export function CustomForm({
 
           </div>
 
-          <div className="mt-auto hidden pt-7 desk:block">
+          <div className="mt-auto hidden pt-7 wide:block">
             <div className="flex items-end justify-between gap-4 border-t border-border pt-5">
               <div>
                 <p className="text-[10px] uppercase tracking-[0.16em] text-muted">
@@ -518,7 +518,7 @@ export function CustomForm({
         </div>
       </div>
 
-      <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 desk:grid-cols-[minmax(0,1fr)_minmax(300px,0.42fr)]">
+      <div className="mt-4 grid gap-4 sm:mt-5 sm:gap-5 wide:grid-cols-[minmax(0,1fr)_minmax(300px,0.42fr)]">
         <div id="custom-references" className="surface scroll-mt-24 rounded-[20px] bg-surface/80 p-4 sm:rounded-[24px] sm:p-7">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">
@@ -598,17 +598,17 @@ export function CustomForm({
           <button
             type="submit"
             disabled={!priceReady}
-            className="mt-6 hidden h-12 w-full items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 desk:flex"
+            className="mt-6 hidden min-h-12 w-full items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 wide:flex"
           >
             {pricingLoading ? "Calculating price…" : hasReference ? "Review request" : "Add a photo to continue"}
           </button>
         </aside>
       </div>
 
-      <div className="sticky bottom-0 z-30 -mx-4 mt-4 border-t border-border bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:-mx-6 sm:px-6 desk:hidden">
-        <div className="mx-auto flex max-w-xl items-center gap-3">
-          <div className="min-w-0 shrink-0"><p className="text-[11px] uppercase tracking-[0.14em] text-muted">{pricingLoading ? "Calculating…" : "Estimated build price"}</p><p className="text-xl font-semibold tracking-[-0.03em]">₹{price.toLocaleString("en-IN")}</p></div>
-          <button type="submit" disabled={!priceReady} className="flex h-12 min-w-0 flex-1 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45">{!customSizeValid ? "Choose a size" : pricingLoading ? "Calculating price…" : hasReference ? "Review request" : "Add a photo to continue"}</button>
+      <div className="sticky bottom-0 z-30 -mx-4 mt-4 border-t border-border bg-surface/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-xl sm:-mx-6 sm:px-6 wide:hidden">
+        <div className="mx-auto grid max-w-xl grid-cols-1 gap-2 pr-16 min-[480px]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] min-[480px]:items-center min-[480px]:gap-3 sm:pr-0">
+          <div className="min-w-0"><p className="text-[11px] uppercase tracking-[0.14em] text-muted">{pricingLoading ? "Calculating…" : "Estimated build price"}</p><p className="text-xl font-semibold tracking-[-0.03em]">₹{price.toLocaleString("en-IN")}</p></div>
+          <button type="submit" disabled={!priceReady} className="flex min-h-12 min-w-0 items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold leading-5 text-white transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45">{!customSizeValid ? "Choose a size" : pricingLoading ? "Calculating price…" : hasReference ? "Review request" : "Add a photo to continue"}</button>
         </div>
       </div>
 
@@ -664,12 +664,12 @@ function SelectionButton({
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      className={`min-h-11 rounded-xl border p-3 text-left transition ${selected ? "border-primary/60 bg-primary/[0.07]" : "border-border bg-surface hover:border-primary/35 hover:bg-surface-hover"}`}
+      className={`min-h-11 min-w-0 rounded-xl border p-3 text-left transition ${selected ? "border-primary/60 bg-primary/[0.07]" : "border-border bg-surface hover:border-primary/35 hover:bg-surface-hover"}`}
     >
       {image && <div className="mb-2 aspect-[4/3] overflow-hidden rounded-lg bg-surface-elevated"><img src={image} alt="" className="h-full w-full object-cover" /></div>}
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-semibold">{label}</p>
-        <span className="text-xs font-medium text-primary">{price}</span>
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-2 gap-y-1">
+        <p className="min-w-0 break-words text-sm font-semibold">{label}</p>
+        <span className="shrink-0 text-xs font-medium text-primary">{price}</span>
       </div>
       <p className="mt-1 text-xs leading-5 text-muted">{description}</p>
     </button>

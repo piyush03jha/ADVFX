@@ -158,7 +158,7 @@ export function CustomUploadZone({
             </div>
             <div>
               <p className="text-sm font-medium">Upload reference photos</p>
-              <p className="mt-1 text-[11px] leading-5 text-muted">
+              <p className="mt-1 text-sm leading-5 text-muted">
                 JPG or PNG · max 5 images · 50 MB total
               </p>
             </div>
@@ -174,27 +174,27 @@ export function CustomUploadZone({
             </div>
             <div>
               <p className="text-sm font-medium">Upload 3D reference</p>
-              <p className="mt-1 text-[11px] leading-5 text-muted">
+              <p className="mt-1 text-sm leading-5 text-muted">
                 GLB, glTF, OBJ, STL, FBX and more · max 100 MB · 1 file
               </p>
             </div>
           </button>
         </div>
 
-        <p className="mt-3 hidden text-center text-[10px] uppercase tracking-[0.14em] text-muted sm:block">
+        <p className="mt-3 hidden text-center text-xs uppercase tracking-[0.12em] text-muted sm:block">
           or drag JPG/PNG files and a 3D file anywhere in this box
         </p>
       </div>
 
-      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+      {error && <p className="mt-2 text-sm text-error">{error}</p>}
 
       {previews.length > 0 && (
         <>
-          <div className="mt-4 flex items-center justify-between">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">
+          <div className="mt-4 flex flex-col items-start gap-1 min-[360px]:flex-row min-[360px]:items-center min-[360px]:justify-between min-[360px]:gap-2">
+            <p className="text-sm font-semibold text-foreground">
               Your uploaded images
             </p>
-            <p className="text-[10px] text-muted">
+            <p className="text-xs text-muted">
               {files.length}/5 · {imageTotalMb.toFixed(1)} MB / 50 MB
             </p>
           </div>
@@ -212,7 +212,7 @@ export function CustomUploadZone({
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2 px-3 py-2">
-                  <span className="truncate text-[10px] text-muted">{file.name}</span>
+                  <span className="truncate text-xs text-muted">{file.name}</span>
                 </div>
                 <button
                   type="button"
@@ -220,9 +220,9 @@ export function CustomUploadZone({
                     onFilesChange(files.filter((_, fileIndex) => fileIndex !== index))
                   }
                   aria-label={`Remove ${file.name}`}
-                  className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md hover:bg-black/75"
+                  className="absolute right-0.5 top-0.5 flex h-11 w-11 items-center justify-center rounded-full text-white"
                 >
-                  <IconX size={14} />
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 backdrop-blur-md transition hover:bg-black/75"><IconX size={14} /></span>
                 </button>
               </div>
             ))}
@@ -237,8 +237,8 @@ export function CustomUploadZone({
               <IconCube size={19} />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium">3D reference</p>
-              <p className="truncate text-[10px] text-muted">
+              <p className="text-sm font-medium">3D reference</p>
+              <p className="truncate text-xs text-muted">
                 {modelFile.name} · {(modelFile.size / (1024 * 1024)).toFixed(1)} MB
               </p>
             </div>
@@ -247,9 +247,9 @@ export function CustomUploadZone({
             type="button"
             onClick={() => onModelFileChange(null)}
             aria-label={`Remove ${modelFile.name}`}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border text-muted hover:text-foreground"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:text-foreground"
           >
-            <IconX size={14} />
+            <span className="flex h-8 w-8 items-center justify-center rounded-full border border-border"><IconX size={14} /></span>
           </button>
         </div>
       )}
