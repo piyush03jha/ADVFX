@@ -376,3 +376,15 @@ describe('runConversionCleanup', () => {
     expect(other.planned).toBe(0);
   });
 });
+
+
+describe('additional conversion storage protections', () => {
+  it('never plans an unregistered source outside the conversion job prefix', () => {
+    const result = plan({ jobs: [{ ...leakedJob, sourceStorageKey: 'products/other/private.glb', convertedStorageKey: null, outputStorageKey: null, deleteSourceOnSuccess: true }] });
+    expect(result.actions).toEqual([]);
+  });
+  it('protects the deterministic lightweight preview even if accidentally recorded as a source', () => {
+    const result = plan({ jobs: [{ ...leakedJob, sourceStorageKey: 'conversions/j1/output/preview.glb', convertedStorageKey: null, outputStorageKey: null, deleteSourceOnSuccess: true }] });
+    expect(result.actions).toEqual([]);
+  });
+});

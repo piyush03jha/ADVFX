@@ -82,7 +82,7 @@ export interface PlanInput {
   onlyJobIds?: Set<string>;
 }
 
-const isUnsafeKey = (key: string) => key.startsWith("/") || key.split("/").includes("..");
+const isUnsafeKey = (key: string) => key.startsWith("/") || key.includes("\\") || key.split("/").some((part) => part === ".." || part === ".");
 
 export function planConversionCleanup(input: PlanInput): CleanupPlan {
   const { jobs, files, media, publicUrl, verifiedKeys, onlyJobIds } = input;
@@ -103,6 +103,11 @@ export function planConversionCleanup(input: PlanInput): CleanupPlan {
     if (published) publishedKeys.add(published.storageKey);
   }
 
+  // Preserve standalone outputs and every deterministic lightweight staging preview.
+  const protectedKeys = new Set(jobs.map((job) => `conversions/${job.id}/output/preview.glb`));
+  for (const job of jobs) {
+    if (job.stage !== "PUBLISHED" && job.outputStorageKey) protectedKeys.add(job.outputStorageKey);
+  }
   const allMediaUrls = new Set(media.map((item) => item.url));
   const urlsByProduct = new Map<string, Set<string>>();
   for (const item of media) {
@@ -188,6 +193,10 @@ export function planConversionCleanup(input: PlanInput): CleanupPlan {
         skip("is a published optimized model");
         continue;
       }
+      if (protectedKeys.has(key)) {
+        skip("is a retained optimized output or preview");
+        continue;
+      }
       if (allMediaUrls.has(publicUrl(key))) {
         skip("referenced by product media");
         continue;
@@ -243,7 +252,8 @@ export function planConversionCleanup(input: PlanInput): CleanupPlan {
           skip("source is not owned by this job (re-run or catalog source)");
           continue;
         }
-      } else if (!key.startsWith(`conversions/${job.id}/`)) {
+      }
+      if (!key.startsWith(`conversions/${job.id}/`)) {
         skip("not created by this job");
         continue;
       }
@@ -402,8 +412,9 @@ export async function runConversionCleanup(
 
   const sizes = new Map<string, number>();
   let reclaimableBytes = 0;
+  const unknownSizes = new Set<string>();
   for (const action of actions) {
-    const size = await storage.getObjectSize(action.key).catch(() => 0);
+    const size = await storage.getObjectSize(action.key).catch(() => { unknownSizes.add(action.key); return 0; });
     sizes.set(action.key, size);
     reclaimableBytes += size;
   }
@@ -414,7 +425,7 @@ export async function runConversionCleanup(
     const size = sizes.get(action.key) ?? 0;
     log(
       `${apply ? "DELETE" : "would delete"}  ${action.role.padEnd(17)} ${action.key}  ` +
-        `${size > 0 ? formatBytes(size) : "already gone"}  (job ${action.jobIds.join(", ")}, product ${action.productId})`,
+        `${unknownSizes.has(action.key) ? "size unavailable (hidden, missing or inaccessible)" : formatBytes(size)}  (job ${action.jobIds.join(", ")}, product ${action.productId})`,
     );
   }
   for (const skip of plan.skipped) {
@@ -465,8 +476,8 @@ export async function runConversionCleanup(
   log(`Completed jobs that were never published (left alone): ${plan.unpublishedJobs}`);
   log(
     apply
-      ? `Deleted ${deleted} of ${actions.length} planned objects, freeing ${formatBytes(deletedBytes)}. Failed: ${failed}.`
-      : `${actions.length} objects planned, about ${formatBytes(reclaimableBytes)} would be freed.`,
+      ? `Deleted or hid ${deleted} of ${actions.length} planned objects; ${formatBytes(deletedBytes)} of measured visible data. Failed: ${failed}. On B2, lifecycle rules reclaim hidden version bytes later.`
+      : `${actions.length} objects planned, ${formatBytes(reclaimableBytes)} of measured visible data. Hidden versions and unknown sizes are excluded.`,
   );
 
   return {

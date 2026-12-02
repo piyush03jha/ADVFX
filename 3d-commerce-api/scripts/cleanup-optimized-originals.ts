@@ -48,7 +48,7 @@ async function main(): Promise<void> {
       [
         "Usage: npm run storage:cleanup-originals -- [--apply] [--job=<id>] [--limit=<n>]",
         "",
-        "Default is a dry run that lists what would be deleted and how much space it frees.",
+        "Default is a dry run that lists candidates and measured visible bytes. B2 lifecycle rules reclaim hidden versions later.",
         "Pass --apply to delete. Optimized models that products use are never deleted.",
       ].join("\n"),
     );
