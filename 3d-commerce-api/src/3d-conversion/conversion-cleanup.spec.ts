@@ -388,3 +388,42 @@ describe('additional conversion storage protections', () => {
     expect(result.actions).toEqual([]);
   });
 });
+
+describe('batch inventory safety', () => {
+  it('aborts before deleting if inventory access fails', async () => {
+    const storage = {
+      exists: jest.fn(async () => true),
+      getObjectSize: jest.fn(async () => 100),
+      getObjectSizes: jest.fn(async () => { throw new Error('403 download_cap_exceeded'); }),
+      delete: jest.fn(async () => undefined),
+      getPublicAssetUrl: publicUrl,
+    };
+    const db = {
+      threeDConversionJob: { findMany: jest.fn(async () => [leakedJob]), update: jest.fn() },
+      productFile: { findMany: jest.fn(async () => [originalFile, publishedFile]), delete: jest.fn() },
+      productMedia: { findMany: jest.fn(async () => [preview('p1', PUBLISHED)]) },
+    };
+    await expect(runConversionCleanup({ db, storage }, { apply: true })).rejects.toThrow('403');
+    expect(storage.delete).not.toHaveBeenCalled();
+    expect(db.productFile.delete).not.toHaveBeenCalled();
+  });
+  it('uses batch inventory without HEAD requests in dry runs', async () => {
+    const storage = {
+      exists: jest.fn(async () => { throw new Error('HEAD blocked'); }),
+      getObjectSize: jest.fn(async () => { throw new Error('HEAD blocked'); }),
+      getObjectSizes: jest.fn(async () => new Map([[PUBLISHED, 8_000_000], [ORIGINAL, 40_000_000], [STAGING, 8_000_000]])),
+      delete: jest.fn(async () => undefined),
+      getPublicAssetUrl: publicUrl,
+    };
+    const db = {
+      threeDConversionJob: { findMany: jest.fn(async () => [leakedJob]), update: jest.fn() },
+      productFile: { findMany: jest.fn(async () => [originalFile, { ...publishedFile, fileSize: BigInt(8_000_000) }]), delete: jest.fn() },
+      productMedia: { findMany: jest.fn(async () => [preview('p1', PUBLISHED)]) },
+    };
+    const report = await runConversionCleanup({ db, storage }, { apply: false });
+    expect(report.planned).toBe(2);
+    expect(storage.exists).not.toHaveBeenCalled();
+    expect(storage.getObjectSize).not.toHaveBeenCalled();
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+});

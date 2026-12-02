@@ -12,6 +12,7 @@ import { access, mkdir, unlink, writeFile, readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { ObjectDiskCache } from "./object-disk-cache";
+import { B2Inventory, isBackblazeEndpoint } from "./b2-inventory";
 import { Readable } from "node:stream";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import type { SaveProductFileOptions, StoredFile } from "./storage.types";
@@ -38,7 +39,7 @@ export class StorageService {
   // them (Backblaze B2 limits daily download bandwidth). ASSET_CACHE_MAX_MB=0 turns it off;
   // point ASSET_CACHE_DIR at a persistent volume to keep it across restarts.
   private readonly objectCache = new ObjectDiskCache(
-    process.env.ASSET_CACHE_DIR?.trim() || join(tmpdir(), "voxel3d-asset-cache"),
+    join(process.env.ASSET_CACHE_DIR?.trim() || (process.env.RAILWAY_VOLUME_MOUNT_PATH ? join(process.env.RAILWAY_VOLUME_MOUNT_PATH, "asset-cache") : join(tmpdir(), "voxel3d-asset-cache")), createHash("sha256").update(this.endpoint + "\n" + this.bucket).digest("hex").slice(0, 24)),
     this.provider === "s3" ? Math.max(0, Number(process.env.ASSET_CACHE_MAX_MB ?? 4096) || 0) * 1024 * 1024 : 0,
   );
 
@@ -307,7 +308,8 @@ export class StorageService {
 
   /** The object on local disk (downloaded once on first use), or null to read remote storage directly. */
   private async cachedObject(storageKey: string) {
-    if (!this.objectCache.enabled) return null;
+    // Conversion paths can be overwritten by a separate worker. Cache only catalog asset namespaces.
+    if (!this.objectCache.enabled || !/^(products|categories|custom-build-categories|custom-build-options)\//.test(storageKey)) return null;
     try {
       return await this.objectCache.getOrFill(storageKey, async () => {
         const response = await this.requestObjectResponse("GET", storageKey);
@@ -419,9 +421,7 @@ export class StorageService {
       return createReadStream(this.getAbsolutePath(storageKey));
     }
 
-    const response = await this.requestObjectResponse("GET", storageKey);
-    if (!response.body) throw new InternalServerErrorException("Stored file not found");
-    return Readable.fromWeb(response.body as any);
+    return (await this.openReadStream(storageKey)).stream;
   }
 
   async read(storageKey: string): Promise<Buffer> {
@@ -493,9 +493,26 @@ export class StorageService {
 
   async exists(storageKey: string): Promise<boolean> {
     if (this.provider === "local") {
-      try { await access(this.getAbsolutePath(storageKey)); return true; } catch { return false; }
+      try { await access(this.getAbsolutePath(storageKey)); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
     }
-    try { await this.requestObject("HEAD", storageKey); return true; } catch { return false; }
+    try { await this.requestObjectResponse("HEAD", storageKey); return true; }
+    catch (error) { if (error instanceof NotFoundException) return false; throw error; }
+  }
+
+  async getObjectSizes(keys: string[]): Promise<Map<string, number>> {
+    if (isBackblazeEndpoint(this.endpoint)) return (await B2Inventory.connect()).sizes(keys);
+    const result = new Map<string, number>();
+    for (const key of new Set(keys)) {
+      try { result.set(key, await this.getObjectSize(key)); }
+      catch (error) { if (!(error instanceof NotFoundException)) throw error; }
+    }
+    return result;
+  }
+
+  async verifyCurrentSize(key: string): Promise<number | undefined> {
+    if (isBackblazeEndpoint(this.endpoint)) return (await B2Inventory.connect()).exactSize(key);
+    try { return await this.getObjectSize(key); }
+    catch (error) { if (error instanceof NotFoundException) return undefined; throw error; }
   }
 
   getAbsolutePath(storageKey: string): string {

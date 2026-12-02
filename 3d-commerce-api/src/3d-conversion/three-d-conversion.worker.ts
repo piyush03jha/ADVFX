@@ -10,6 +10,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { ThreeDConversionService } from "./three-d-conversion.service";
 import { conversionPreviewKey } from "./three-d-conversion.constants";
+import { retryIntermediateCleanup } from "./retry-intermediate-cleanup";
 
 const execFileAsync = promisify(execFile);
 
@@ -38,6 +39,8 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
   private running = false;
   private loop: Promise<void> | null = null;
   private active = 0;
+  private nextCleanupAt = Date.now() + 60 * 60 * 1000;
+  private cleanupCursor: string | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -70,6 +73,11 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
     while (this.running) {
       try {
         await this.recoverStaleJobs();
+        if (this.active === 0 && process.env.CONVERSION_CLEANUP_RETRY_ENABLED === "true" && Date.now() >= this.nextCleanupAt) {
+          this.nextCleanupAt = Date.now() + 60 * 60 * 1000;
+          try { this.cleanupCursor = await retryIntermediateCleanup(this.prisma, this.storage, this.cleanupCursor); }
+          catch (error) { this.logger.warn("Intermediate cleanup paused until next interval: " + String(error)); }
+        }
         while (this.running && this.active < this.concurrency) {
           const job = await this.claimNextJob();
           if (!job) break;

@@ -8,10 +8,11 @@ import { AdminAuditService } from './admin-audit.service';
 import { AdminBulkController } from './admin-bulk.controller';
 import { AdminBulkService } from './admin-bulk.service';
 import { SiteContentController } from './site-content.controller';
+import { AdminStorageController } from './admin-storage.controller';
 
 @Module({
   imports: [PrismaModule, AuthModule],
-  controllers: [AdminController, AdminAuditController, AdminBulkController, SiteContentController],
+  controllers: [AdminController, AdminAuditController, AdminBulkController, SiteContentController, AdminStorageController],
   providers: [AdminService, AdminAuditService, AdminBulkService],
   exports: [AdminService],
 })

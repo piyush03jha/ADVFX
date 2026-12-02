@@ -38,6 +38,7 @@ export interface CleanupFileRow {
   fileType: string;
   format: string;
   bundleRoot?: { id: string } | null;
+  fileSize?: bigint;
 }
 
 export interface CleanupMediaRow {
@@ -148,7 +149,7 @@ export function planConversionCleanup(input: PlanInput): CleanupPlan {
       skipped.push({
         jobId: job.id,
         key: published.storageKey,
-        reason: "published optimized model is missing from storage, keeping the originals",
+        reason: "published optimized model is missing from storage or failed size verification, keeping the originals",
       });
       continue;
     }
@@ -285,6 +286,8 @@ export interface CleanupDb {
 export interface CleanupStorage {
   exists(storageKey: string): Promise<boolean>;
   getObjectSize(storageKey: string): Promise<number>;
+  getObjectSizes?(keys: string[]): Promise<Map<string, number>>;
+  verifyCurrentSize?(key: string): Promise<number | undefined>;
   delete(storageKey: string): Promise<void>;
   getPublicAssetUrl(storageKey: string): string;
 }
@@ -326,6 +329,7 @@ const FILE_SELECT = {
   fileType: true,
   format: true,
   bundleRoot: { select: { id: true } },
+  fileSize: true,
 };
 
 function chunk<T>(items: T[], size: number): T[][] {
@@ -391,11 +395,16 @@ export async function runConversionCleanup(
 
   // Confirm every optimized model that originals would be removed against.
   const verifiedKeys = new Set<string>();
+  const inventory = storage.getObjectSizes ? await storage.getObjectSizes([...new Set([...keys, ...files.map(f => f.storageKey)])]) : undefined;
   for (const job of jobs) {
     if (job.status !== "COMPLETED" || job.stage !== "PUBLISHED" || !job.publishedFileId) continue;
     const published = filesById.get(job.publishedFileId);
     if (!published || verifiedKeys.has(published.storageKey)) continue;
-    if (await storage.exists(published.storageKey).catch(() => false)) verifiedKeys.add(published.storageKey);
+    if (inventory) {
+      const size = inventory.get(published.storageKey);
+      if (size !== undefined && size > 0 && (published.fileSize === undefined || BigInt(size) === published.fileSize)) verifiedKeys.add(published.storageKey);
+      else if (size !== undefined) log(`SIZE MISMATCH ${published.storageKey}; retaining originals`);
+    } else if (await storage.exists(published.storageKey)) verifiedKeys.add(published.storageKey);
   }
 
   const plan = planConversionCleanup({
@@ -414,7 +423,8 @@ export async function runConversionCleanup(
   let reclaimableBytes = 0;
   const unknownSizes = new Set<string>();
   for (const action of actions) {
-    const size = await storage.getObjectSize(action.key).catch(() => { unknownSizes.add(action.key); return 0; });
+    const size = inventory ? (inventory.get(action.key) ?? 0) : await storage.getObjectSize(action.key).catch(() => { unknownSizes.add(action.key); return 0; });
+    if (inventory && !inventory.has(action.key)) unknownSizes.add(action.key);
     sizes.set(action.key, size);
     reclaimableBytes += size;
   }
@@ -441,7 +451,9 @@ export async function runConversionCleanup(
     for (const action of actions) {
       try {
         // Re-confirm the optimized model right before deleting anything.
-        if (!(await storage.exists(action.verifyKey))) {
+        const expected = files.find(file => file.storageKey === action.verifyKey)?.fileSize;
+        const actual = storage.verifyCurrentSize ? await storage.verifyCurrentSize(action.verifyKey) : undefined;
+        if (storage.verifyCurrentSize ? (actual === undefined || actual <= 0 || (expected !== undefined && BigInt(actual) !== expected)) : !(await storage.exists(action.verifyKey))) {
           log(`skipped  ${action.key}  optimized model ${action.verifyKey} no longer found`);
           continue;
         }
@@ -467,6 +479,7 @@ export async function runConversionCleanup(
       } catch (error) {
         failed += 1;
         log(`FAILED   ${action.key}  ${error instanceof Error ? error.message : String(error)}`);
+        if (storage.verifyCurrentSize) { log("Stopping apply after storage or database error; remaining originals retained."); break; }
       }
     }
   }
