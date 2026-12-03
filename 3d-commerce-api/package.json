@@ -30,7 +30,8 @@
     "storage:optimize-category-images": "tsx scripts/optimize-category-images.ts",
     "storage:cleanup-originals": "tsx scripts/cleanup-optimized-originals.ts",
     "storage:audit-conversions": "tsx scripts/audit-conversion-storage.ts",
-    "storage:purge-hidden": "tsx scripts/purge-hidden-conversions.ts"
+    "storage:purge-hidden": "tsx scripts/purge-hidden-conversions.ts",
+    "storage:purge-orphan-hidden": "tsx scripts/purge-orphan-hidden.ts"
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.1",
