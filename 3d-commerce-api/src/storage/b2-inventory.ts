@@ -1,7 +1,8 @@
 /** Read-only native B2 inventory. Listing does not download model content. */
 type Bucket = { id: string; name: string };
 type Auth = { accountId: string; authorizationToken: string; apiInfo: { storageApi: { apiUrl: string; allowed: { buckets: Bucket[] | null; capabilities: string[]; namePrefix: string | null } } } };
-type Entry = { fileName: string; action: string; contentLength: number };
+export type B2Entry = { fileName: string; action: string; contentLength: number; fileId?: string; uploadTimestamp?: number };
+type Entry = B2Entry;
 type Page = { files: Entry[]; nextFileName: string | null; nextFileId?: string | null };
 
 export class StorageInventoryError extends Error {}
@@ -76,6 +77,21 @@ export class B2Inventory {
       if (entry.action === "upload" && entry.fileName === key) return entry.contentLength;
     }
     return undefined;
+  }
+  /** Permanent deletion is deliberately restricted to a version of an explicitly hidden conversion key. */
+  async purgeHiddenConversionVersion(entry: B2Entry, cutoff: number) {
+    if (entry.action !== "upload" || !entry.fileId || !/^conversions\/[^/]+\/(?:source\/[^/]+|converted\/model\.glb|output\/model\.glb)$/.test(entry.fileName) || entry.fileName.includes("\\") || entry.fileName.split("/").some(part => part === "." || part === "..")) throw new StorageInventoryError("Unsafe purge target");
+    let head: B2Entry | undefined;
+    let match = false;
+    for await (const version of this.entries(entry.fileName, true)) {
+      if (version.fileName !== entry.fileName) break;
+      if (version.action === "start") throw new StorageInventoryError("Unfinished upload on purge target");
+      head ??= version;
+      if (version.fileId === entry.fileId && version.action === "upload") match = true;
+    }
+    if (!head || head.action !== "hide" || !Number.isFinite(head.uploadTimestamp) || head.uploadTimestamp! > cutoff || !match) throw new StorageInventoryError("Target changed or no longer eligible; stopping");
+    const deleted = await json<{fileName: string; fileId: string}>(this.url + "/b2api/v4/b2_delete_file_version", this.token, { fileName: entry.fileName, fileId: entry.fileId, bypassGovernance: false });
+    if (deleted.fileId !== entry.fileId || deleted.fileName !== entry.fileName) throw new StorageInventoryError("Unexpected delete response; stopping");
   }
   async usage() {
     const groups: Record<string, { visibleBytes: number; hiddenBytes: number; visibleFiles: number; hiddenVersions: number; unfinished: number }> = Object.create(null);
