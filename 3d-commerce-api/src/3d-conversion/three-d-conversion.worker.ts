@@ -11,6 +11,7 @@ import { StorageService } from "../storage/storage.service";
 import { ThreeDConversionService } from "./three-d-conversion.service";
 import { conversionPreviewKey } from "./three-d-conversion.constants";
 import { retryIntermediateCleanup } from "./retry-intermediate-cleanup";
+import { runPermanentConversionCleanup } from "./permanent-conversion-cleanup";
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +42,8 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
   private active = 0;
   private nextCleanupAt = Date.now() + 60 * 60 * 1000;
   private cleanupCursor: string | undefined;
+  private nextPermanentCleanupAt = Date.now() + 60 * 60 * 1000;
+  private permanentCleanupCursor: string | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -83,6 +86,17 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
           if (!job) break;
           this.active += 1;
           void this.process(job).finally(() => { this.active -= 1; });
+        }
+        // Run only on the designated worker, after giving queued conversions priority.
+        if (this.running && this.active === 0 && process.env.CONVERSION_PERMANENT_CLEANUP_ENABLED === "true" && Date.now() >= this.nextPermanentCleanupAt) {
+          this.nextPermanentCleanupAt = Date.now() + 60 * 60 * 1000;
+          try {
+            const result = await runPermanentConversionCleanup(this.prisma, this.permanentCleanupCursor);
+            this.permanentCleanupCursor = result.cursor;
+            this.logger.log(`Permanent conversion cleanup: ${result.deleted} versions, ${result.bytes} bytes`);
+          } catch (error) {
+            this.logger.warn("Permanent conversion cleanup stopped; fresh scan next interval: " + String(error));
+          }
         }
       } catch (error) {
         this.logger.error(

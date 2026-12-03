@@ -1,4 +1,4 @@
-/** Read-only native B2 inventory. Listing does not download model content. */
+/** Native B2 inventory and narrowly scoped hidden-version deletion. Listing does not download model content. */
 type Bucket = { id: string; name: string };
 type Auth = { accountId: string; authorizationToken: string; apiInfo: { storageApi: { apiUrl: string; allowed: { buckets: Bucket[] | null; capabilities: string[]; namePrefix: string | null } } } };
 export type B2Entry = { fileName: string; action: string; contentLength: number; fileId?: string; uploadTimestamp?: number };
@@ -81,13 +81,14 @@ export class B2Inventory {
   /** Permanent deletion is deliberately restricted to a version of an explicitly hidden conversion key. */
   async purgeHiddenConversionVersion(entry: B2Entry, cutoff: number) {
     if (entry.action !== "upload" || !entry.fileId || !/^conversions\/[^/]+\/(?:source\/[^/]+|converted\/model\.glb|output\/model\.glb)$/.test(entry.fileName) || entry.fileName.includes("\\") || entry.fileName.split("/").some(part => part === "." || part === "..")) throw new StorageInventoryError("Unsafe purge target");
+    if (!Number.isFinite(cutoff) || !Number.isFinite(entry.uploadTimestamp) || entry.uploadTimestamp! > cutoff || !Number.isSafeInteger(entry.contentLength) || entry.contentLength < 0 || entry.fileName.includes("\0")) throw new StorageInventoryError("Invalid or recent purge version");
     let head: B2Entry | undefined;
     let match = false;
     for await (const version of this.entries(entry.fileName, true)) {
       if (version.fileName !== entry.fileName) break;
-      if (version.action === "start") throw new StorageInventoryError("Unfinished upload on purge target");
+      if (version.action !== "upload" && version.action !== "hide") throw new StorageInventoryError("Unfinished upload or unknown version action on purge target");
       head ??= version;
-      if (version.fileId === entry.fileId && version.action === "upload") match = true;
+      if (version.fileId === entry.fileId && version.action === "upload" && version.uploadTimestamp === entry.uploadTimestamp && version.contentLength === entry.contentLength) match = true;
     }
     if (!head || head.action !== "hide" || !Number.isFinite(head.uploadTimestamp) || head.uploadTimestamp! > cutoff || !match) throw new StorageInventoryError("Target changed or no longer eligible; stopping");
     const deleted = await json<{fileName: string; fileId: string}>(this.url + "/b2api/v4/b2_delete_file_version", this.token, { fileName: entry.fileName, fileId: entry.fileId, bypassGovernance: false });
