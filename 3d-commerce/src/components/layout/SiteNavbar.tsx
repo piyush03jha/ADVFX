@@ -222,13 +222,14 @@ export function Navbar() {
 
   return (
     <NavbarRoot>
-      <NavBody>
+      <NavBody className="min-w-[min(100%,980px)] gap-2 xl:gap-3 min-[1529px]:min-w-[min(100%,1160px)]">
         <NavbarLogo />
 
-        <NavItems items={visibleNavItems} />
+        {/* Keep links in the flex row so search and account actions reserve their own space. */}
+        <NavItems items={visibleNavItems} className="static flex-1" />
 
-        <div className="pointer-events-auto ml-auto flex min-w-0 items-center gap-1 xl:gap-2">
-          <div className="relative hidden min-[1529px]:block">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 xl:gap-2">
+          <div className="relative hidden shrink-0 min-[1529px]:block">
             <form
               onSubmit={handleSearchSubmit}
               className={`flex items-center overflow-hidden rounded-full border border-border bg-surface/80 outline-none transition-[width,padding,border-color,box-shadow] duration-300 focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20 ${isNavbarCompact && !isDesktopSearchOpen ? "w-9 justify-center px-0" : "w-[190px] px-3"}`}
@@ -459,7 +460,7 @@ function NavIconLink({
     <Link
       href={href}
       aria-label={label}
-      className="pointer-events-auto relative z-50 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-muted transition-all duration-300 hover:bg-surface-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary desk:h-9 desk:w-9"
+      className="pointer-events-auto relative z-50 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-all duration-300 hover:bg-surface-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary desk:h-9 desk:w-9"
     >
       {children}
       <span className="sr-only">{label}</span>
