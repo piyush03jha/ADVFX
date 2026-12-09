@@ -4,9 +4,11 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("first-time visitors get a cover from the first paint, so the site is not shown and then hidden", () => {
+test("normal visits render immediately; only explicit replay gets the cover", () => {
   const layout = read("../src/app/layout.tsx");
+  assert.match(layout, /new URLSearchParams\(location.search\).get\("intro"\)==="1"/);
   assert.match(layout, /setAttribute\("data-intro","pending"\)/);
+  assert.match(read("../src/components/layout/SiteChrome.tsx"), /const play = forceReplay;/);
   assert.match(layout, /setTimeout\(function\(\)\{d\.removeAttribute\("data-intro"\)\},6000\)/, "safety timer so the page can never stay covered");
 
   const css = read("../src/app/globals.css");
@@ -29,10 +31,11 @@ test("the hero waits for the intro before starting its heavy 3D work", () => {
   assert.match(gate, /setTimeout\(finish, 6000\)/, "never waits forever");
 });
 
-test("hero models download during the intro; only the viewer waits for it", () => {
-  const hero = readFileSync(new URL("../src/components/home/Hero.tsx", import.meta.url), "utf8");
-  const effect = hero.slice(hero.indexOf("Give the visible model download priority"), hero.indexOf("const controllers = preloadAbortRef"));
-  assert.doesNotMatch(effect, /canLoadHeroModel/, "download must not wait for the intro");
-  assert.match(effect, /heroProducts\.forEach\(\(_, index\)/, "all hero models are preloaded");
-  assert.match(hero, /\{canLoadHeroModel && \(/, "the heavy viewer still waits for the intro");
+test("hero model downloads wait for first paint and do not download every model", () => {
+  const hero = read("../src/components/home/Hero.tsx");
+  const effect = hero.slice(hero.indexOf("Only fetch the visible model"), hero.indexOf("const controllers = preloadAbortRef"));
+  assert.match(effect, /if \(!canLoadHeroModel \|\| !heroProducts.length\) return;/);
+  assert.match(effect, /preloadModel\(currentIndex\)/);
+  assert.doesNotMatch(effect, /heroProducts\.forEach/);
+  assert.match(hero, /\{canLoadHeroModel && \(/);
 });

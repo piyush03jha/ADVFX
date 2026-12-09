@@ -69,7 +69,7 @@ export function ProductCard({ product }: { product: StorefrontProduct }) {
               fill
               sizes="(max-width: 639px) 190px, (max-width: 1023px) 260px, 25vw"
               quality={80}
-              loading="eager"
+              loading="lazy"
               unoptimized={!optimizable}
               onError={() => {
                 if (!imageFailed) setImageFailed(true);

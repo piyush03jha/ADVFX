@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Navbar } from "@/components/layout/SiteNavbar";
 import { Hero } from "@/components/home/Hero";
 import { BestSellers } from "@/components/home/BestSellers";
@@ -130,7 +131,21 @@ async function loadFaq(): Promise<FAQItem[]> {
   return mergeFactFaqs(faqItems) as FAQItem[];
 }
 
-export default async function Home() {
+export default function Home() {
+  return (
+    <div className="min-h-screen overflow-x-clip bg-background text-foreground">
+      <Navbar />
+      <main id="main-content">
+        <Hero />
+        <Suspense fallback={<div className="mx-auto max-w-6xl px-5 py-10 text-sm text-muted" role="status">Loading the collection…</div>}>
+          <HomeCatalog />
+        </Suspense>
+      </main>
+    </div>
+  );
+}
+
+async function HomeCatalog() {
   const [products, faqs] = await Promise.all([
     loadProducts(),
     loadFaq(),
@@ -155,10 +170,7 @@ export default async function Home() {
     .reduce((max, time) => Math.max(max, time), Date.parse(SITE_PUBLISHED_ISO));
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-background text-foreground">
-      <Navbar />
-
-      <main id="main-content">
+    <>
         <JsonLd
           data={{
             "@context": "https://schema.org",
@@ -234,8 +246,6 @@ export default async function Home() {
           }}
         />
 
-        <Hero />
-
         <BestSellers initialProducts={products} catalogFact={catalogFact} />
 
         <ShopByCategory initialProducts={products} />
@@ -249,7 +259,6 @@ export default async function Home() {
         <Reviews />
 
         <FAQ initialItems={faqs} />
-      </main>
-    </div>
+    </>
   );
 }

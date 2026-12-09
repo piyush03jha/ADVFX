@@ -37,18 +37,16 @@ test("choosing a product starts its photos and 3D file immediately", () => {
   assert.match(gallery, /prefetchProductMedia\(product\)/, "the product page itself also starts everything on mount");
 });
 
-test("landing, shop and suggested-product images are requested right away, not lazily", () => {
-  for (const file of ["home/ProductCard", "home/shop-catogery", "shop/ShopProductCard", "product/RelatedProducts"]) {
-    assert.doesNotMatch(read(`../src/components/${file}.tsx`), /loading="lazy"|"eager" : "lazy"/, file);
-  }
+test("below-fold homepage images load lazily without delaying shop images", () => {
+  for (const file of ["home/ProductCard", "home/shop-catogery"]) assert.match(read(`../src/components/${file}.tsx`), /loading="lazy"/);
   assert.match(read("../src/components/shop/ShopProductCard.tsx"), /loading=\{priority \? undefined : "eager"\}/);
 });
 
-test("the hero loads every hero model once the visible one is ready", () => {
+test("hero loads the visible model and rotation fetches the next candidate on demand", () => {
   const hero = read("../src/components/home/Hero.tsx");
-  assert.match(hero, /heroProducts\.forEach\(\(_, index\) => \{\s*if \(index !== currentIndex\) void preloadModel\(index\)/);
-  assert.match(hero, /const keep = new Set<string>\(\)/);
-  assert.match(hero, /if \(keep\.has\(modelUrl\)\) return;/, "retain active hero models and abort stale preloads");
+  assert.match(hero, /preloadModel\(currentIndex\)/);
+  assert.match(hero, /await preloadModel\(candidateIndex\)/);
+  assert.doesNotMatch(hero, /heroProducts\.forEach\(\(_, index\)/);
 });
 
 test("admin product photos retry instead of staying broken after an upload", () => {

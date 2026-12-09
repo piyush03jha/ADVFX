@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import { Container } from "@/components/ui/Container";
+import { Button } from "@/components/ui/Button";
 import { HOME_H1 } from "@/lib/site";
 import { HOME_OPENING_ANSWER } from "@/lib/aeo-content.mjs";
 import { assetUrl } from "@/lib/catalog-api";
@@ -40,9 +41,7 @@ export function Hero() {
   // Defer the heavy R3F/Three.js viewer and its GLB download until the browser
   // has had a chance to paint the page. This keeps the hero's text and controls
   // responsive on low-end phones while preserving the same 3D experience.
-  // On a first visit the logo intro (max 5 s) runs its own WebGL scene. The hero models are
-  // only DOWNLOADED during the intro (network, cheap); the viewer that parses and renders
-  // them waits until the intro is over so the two never fight for the main thread.
+  // Optional logo replay and hero model downloads never compete for the first paint.
   const introDone = useIntroDone();
   useEffect(() => {
     if (!introDone) return;
@@ -138,49 +137,19 @@ export function Hero() {
     return promise;
   }, [heroProducts]);
 
-  // Give the visible model download priority. Once the active GLB is completely
-  // available, every other hero model starts downloading together. Rotation never
-  // advances to a partially downloaded model (see scheduleNextProduct).
+  // Only fetch the visible model after first paint. The rotation scheduler
+  // fetches the next candidate on demand; never saturate the initial connection.
   useEffect(() => {
-    if (!heroProducts.length) return;
-
+    if (!canLoadHeroModel || !heroProducts.length) return;
     let cancelled = false;
     const currentIndex = activeIndex;
-
-    const keep = new Set<string>();
-    heroProducts.forEach((product) => {
-      const modelUrl = product.model?.trim();
-      if (modelUrl) keep.add(modelUrl);
+    void preloadModel(currentIndex).then(() => {
+      if (!cancelled) setActiveModelReady(true);
+    }).catch(() => {
+      if (!cancelled) setActiveModelReady(false);
     });
-
-    preloadAbortRef.current.forEach((controller, modelUrl) => {
-      if (keep.has(modelUrl)) return;
-      controller.abort();
-      preloadAbortRef.current.delete(modelUrl);
-      preloadPromisesRef.current.delete(modelUrl);
-    });
-
-    void preloadModel(currentIndex)
-      .then(() => {
-        if (cancelled || currentIndex !== activeIndex) return;
-
-        setActiveModelReady(true);
-
-        // Fetch every other hero model right away (network only) so rotating is instant.
-        heroProducts.forEach((_, index) => {
-          if (index !== currentIndex) void preloadModel(index).catch(() => undefined);
-        });
-      })
-      .catch(() => {
-        if (!cancelled && currentIndex === activeIndex) {
-          setActiveModelReady(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeIndex, heroProducts, preloadModel]);
+    return () => { cancelled = true; };
+  }, [canLoadHeroModel, activeIndex, heroProducts, preloadModel]);
 
   useEffect(() => {
     const controllers = preloadAbortRef.current;
@@ -311,6 +280,7 @@ export function Hero() {
             <p className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-muted sm:text-base sm:leading-7 lg:mx-0">
               {HOME_OPENING_ANSWER}
             </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3 lg:justify-start"><Button href="/shop">Shop models</Button><Button href="/custom" variant="outline">Build a custom model</Button></div>
             <p role="status" aria-live="polite" className="mt-5 text-[10px] uppercase tracking-[0.18em] text-muted">
               Loading featured models…
             </p>
@@ -333,9 +303,10 @@ export function Hero() {
               Premium 3D Collection
             </p>
             <h1 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">
-              Explore our collection
+              {HOME_H1}
             </h1>
             <p className="mt-4 text-sm leading-6 text-muted">{message}</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3"><Button href="/shop">Shop models</Button><Button href="/custom" variant="outline">Custom models</Button></div>
             {hasError && (
               <p className="mt-2 text-xs text-muted">
                 The storefront will use featured catalog products as soon as

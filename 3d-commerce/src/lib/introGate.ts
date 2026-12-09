@@ -28,7 +28,7 @@ export function useIntroDone() {
   useEffect(() => {
     if (
       (window as FlagWindow)[FLAG] ||
-      !document.getElementById(INTRO_ID)
+      (!document.getElementById(INTRO_ID) && document.documentElement.getAttribute("data-intro") !== "pending")
     ) {
       setDone(true);
       return;
