@@ -160,7 +160,7 @@ export function RelatedProducts({
                   alt={product.name}
                   fill
                   sizes="(max-width: 640px) 190px, (max-width: 1024px) 240px, 25vw"
-                  loading="eager"
+                  loading="lazy"
                   unoptimized={product.image.startsWith("/api/assets/") || !product.image.startsWith("/")}
                   className="object-cover transition-transform duration-700 group-hover:scale-105"
                 />

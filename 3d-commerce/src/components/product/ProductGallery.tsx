@@ -14,7 +14,7 @@ import type { StorefrontProduct } from "@/lib/catalog-api";
 import { resolveMediaUrl } from "@/lib/media-url";
 import { useTheme } from "@/context/ThemeContext";
 import { IconButton } from "@/components/ui/IconButton";
-import { prefetchProductMedia } from "@/lib/image-prefetch";
+import { prefetchProductPhotos } from "@/lib/image-prefetch";
 
 const Product3DStage = dynamic(() => import("./Product3DStage"), {
   ssr: false,
@@ -53,12 +53,12 @@ export function ProductGallery({ product }: ProductGalleryProps) {
     setFailedImages(new Set());
   }, [product.id]);
 
-  // Warm photos and viewer code, but do not fetch geometry until the visitor opens 3D.
-  const hasModel = Boolean(product.model.trim());
+  // Let the primary image and product details paint before warming other photos.
+  // The dynamic viewer itself loads when selected; existing card-click prefetch remains intact.
   useEffect(() => {
-    if (hasModel) void import("./Product3DStage");
-    prefetchProductMedia(product);
-  }, [hasModel, product]);
+    const timer = window.setTimeout(() => prefetchProductPhotos(product), 1500);
+    return () => window.clearTimeout(timer);
+  }, [product]);
 
   const imageItems: MediaItem[] = (product.images?.length ? product.images : [product.image])
     .map((src, index) => ({

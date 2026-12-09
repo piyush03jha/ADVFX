@@ -34,7 +34,8 @@ test("choosing a product starts its photos and 3D file immediately", () => {
   }
 
   const gallery = read("../src/components/product/ProductGallery.tsx");
-  assert.match(gallery, /prefetchProductMedia\(product\)/, "the product page itself also starts everything on mount");
+  assert.match(gallery, /setTimeout\(\(\) => prefetchProductPhotos\(product\), 1500\)/, "gallery warms secondary photos after first paint");
+  assert.doesNotMatch(gallery, /prefetchProductMedia\(product\)/, "direct product visits do not start GLB on mount");
 });
 
 test("below-fold homepage images load lazily without delaying shop images", () => {
