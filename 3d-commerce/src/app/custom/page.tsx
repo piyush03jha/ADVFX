@@ -87,10 +87,10 @@ export default function CustomPage() {
               <div className="mx-auto max-w-4xl py-6 text-center sm:py-12">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-primary">Custom studio</p>
                 <h1 className="mt-3 font-serif text-[2rem] leading-[1.05] tracking-[-0.055em] sm:text-5xl lg:text-6xl">
-                  Made for you, not from a template.
+                  Custom 3D printed models from your photos
                 </h1>
                 <p className="mx-auto mt-4 max-w-2xl text-sm leading-7 text-muted sm:text-base">
-                  Choose a category and size to see an estimate, then share clear photos. A 3D file is welcome but optional. We review every request before confirming the final price on WhatsApp.
+                  Create a personalized figurine, collectible or display model in India. Choose a category and size to see an estimate, then share clear photos. A 3D file is welcome but optional. We review every request before confirming the final price on WhatsApp.
                 </p>
               </div>
 

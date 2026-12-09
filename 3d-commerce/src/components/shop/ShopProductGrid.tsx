@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
 import { Pagination } from "@/components/ui/Pagination";
 import type { ShopCategory } from "@/lib/category-api";
+import { categorySeo } from "@/lib/category-seo";
 import type { ShopPageResult } from "@/lib/shop-api";
 import {
   buildShopSearch,
@@ -211,6 +212,7 @@ export function ShopProductGrid({
       <ShopHeader />
       <section className="relative pb-20 pt-0 sm:pb-24 lg:pb-28">
         <Container>
+          <ShopIntro category={categories.find((category) => category.slug === lockedCategory)} />
           <div className="pt-1 sm:pt-2 lg:pt-3">
             <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-center">
               <div className="w-full min-w-0 xl:flex-[2]">
@@ -332,5 +334,15 @@ function EmptyProducts({
         Clear Search &amp; Filters
       </Button>
     </div>
+  );
+}
+
+function ShopIntro({ category }: { category?: ShopCategory }) {
+  const seo = category ? categorySeo(category) : null;
+  return (
+    <header className="mb-5 max-w-3xl pt-2 sm:mb-6">
+      <h1 className="font-serif text-2xl sm:text-3xl">{seo?.heading ?? "Shop 3D printed models and figurines"}</h1>
+      <p className="mt-2 text-sm leading-6 text-muted">{seo?.copy ?? "Explore physical 3D printed figures, miniatures and collectibles. Compare available sizes, product details and selected interactive previews, then order online in India."}</p>
+    </header>
   );
 }

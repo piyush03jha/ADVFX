@@ -3,6 +3,7 @@ import { getBackendApiUrl } from "@/lib/backend-api";
 import { fetchShopCategories } from "@/lib/category-api";
 import { getVisibleShopCategories } from "@/lib/category-hierarchy.mjs";
 import { absoluteUrl } from "@/lib/site";
+import { guides } from "@/lib/guides";
 
 type SitemapProduct = {
   slug?: string | null;
@@ -27,6 +28,8 @@ function parseProducts(payload: unknown): SitemapProduct[] {
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
     { url: absoluteUrl("/"), changeFrequency: "weekly", priority: 1 },
+    { url: absoluteUrl("/blog"), changeFrequency: "weekly", priority: 0.7 },
+    ...guides.map((guide) => ({ url: absoluteUrl(`/blog/${guide.slug}`), changeFrequency: "monthly" as const, priority: 0.6 })),
     { url: absoluteUrl("/shop"), changeFrequency: "daily", priority: 0.9 },
     { url: absoluteUrl("/custom"), changeFrequency: "monthly", priority: 0.8 },
     { url: absoluteUrl("/contact"), changeFrequency: "monthly", priority: 0.5 },

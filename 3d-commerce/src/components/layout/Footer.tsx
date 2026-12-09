@@ -13,6 +13,7 @@ import {
 } from "@tabler/icons-react";
 
 const collections = [
+  { label: "Shop all 3D printed models", href: "/shop" },
   { label: "Bestsellers", href: "/#best-sellers" },
   { label: "New Arrivals", href: "/#new-arrivals" },
   { label: "Categories", href: "/#categories" },
@@ -24,6 +25,7 @@ const helpLinks = [
   { label: "FAQ", href: "/faq" },
   { label: "Shipping & Returns", href: "/shipping" },
   { label: "Care Guide", href: "/care" },
+  { label: "3D Printing Guides", href: "/blog" },
   { label: "Custom Orders", href: "/custom" },
   { label: "Contact", href: "/contact" },
 ];

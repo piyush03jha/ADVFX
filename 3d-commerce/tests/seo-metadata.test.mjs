@@ -75,6 +75,6 @@ test("landing-page category rail is horizontally scrollable and keyboard accessi
 test("Category navigation uses an in-page anchor when already on the homepage", () => {
   assert.match(navbar, /usePathname/);
   assert.match(navbar, /pathname === "\/" \? "#categories" : "\/#categories"/);
-  assert.match(navbar, /<NavItems items=\{visibleNavItems\} \/>/);
+  assert.match(navbar, /<NavItems items=\{visibleNavItems\}(?: className="[^"]+")? \/>/);
   assert.match(navbar, /visibleNavItems\.map\(\(item\) => \(/);
 });

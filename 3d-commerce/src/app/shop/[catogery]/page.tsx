@@ -5,6 +5,7 @@ import { ShopListing } from "@/components/shop/ShopListing";
 import { Navbar } from "@/components/layout/SiteNavbar";
 import { fetchShopCategories } from "@/lib/category-api";
 import { shopListingMetadata } from "@/lib/seo-shop";
+import { categorySeo } from "@/lib/category-seo";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { NO_INDEX, absoluteUrl } from "@/lib/site";
 
@@ -51,12 +52,12 @@ export async function generateMetadata({
   const category = (await fetchShopCategories()).find((item) => item.slug.toLowerCase() === catogery.toLowerCase());
   if (!category || category.isActive === false) return { title: "Category Not Found", robots: NO_INDEX };
 
-  const cleanDescription = category.description?.trim().replace(/\s+/g, " ");
-  const description = (cleanDescription || `Shop ${category.name} 3D printed models and collectibles from Voxel3D. Explore physical figures and display pieces made to order and shipped across India.`).slice(0, 160);
+  const seo = categorySeo(category);
+  const description = seo.description.slice(0, 160);
 
   return shopListingMetadata({
     path: `/shop/${category.slug}`,
-    title: `${category.name} 3D Printed Models & Collectibles`,
+    title: seo.title,
     description,
     searchParams: await searchParams,
   });

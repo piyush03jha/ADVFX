@@ -27,7 +27,6 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
       />
       <Navbar />
       <main id="main-content" className="min-h-svh overflow-x-clip bg-background">
-        <h1 className="sr-only">Shop 3D Printed Models</h1>
         <ShopListing searchParams={params} basePath="/shop" />
       </main>
     </>
