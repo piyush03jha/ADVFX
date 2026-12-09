@@ -22,5 +22,166 @@ export const guides = [
     { heading: "Inspect the product details", text: "Look for clear images, material information and size options. Where an interactive preview is provided, rotate the model to inspect its shape from multiple angles. Check whether photos show the actual finished product or a digital representation." },
     { heading: "Understand what you are ordering", text: "A physical 3D printed display model is not a downloadable file. Do not assume that a figure is officially licensed, articulated or painted unless the listing confirms it. Verify the finish and included accessories before buying." },
     { heading: "Check shipping and care", text: "Review the delivery estimate and damage and return policies. Keep display pieces away from excessive heat and direct sunlight and follow material-specific care instructions. Browse the current catalog for available characters and sizes." }
-  ], action: { href: "/shop", label: "Explore the current collection" } }
+  ], action: { href: "/shop", label: "Explore the current collection" } },
+{
+  "slug": "choosing-3d-printing-services-india",
+  "title": "How to choose a 3D printing service in India",
+  "description": "Compare online 3D printing services in Delhi and across India for custom physical models.",
+  "sections": [
+    {
+      "heading": "Match the service to your project",
+      "text": "Decorative figurines need surface detail, a suitable finish and display dimensions. Engineering parts may require tolerances and mechanical testing instead. Confirm that the supplier supports your requirements before paying."
+    },
+    {
+      "heading": "Local or online 3D printing?",
+      "text": "If you search for 3D printing near me, check whether in-person collection is available. Voxel3D is based in New Delhi and accepts online requests for physical custom models; ask the team about delivery rather than assuming walk-in service."
+    },
+    {
+      "heading": "Prepare a quotation request",
+      "text": "Provide the height, reference photographs or existing 3D file, quantity, finish and deadline. Complex designs require a feasibility review. Compare the complete price including applicable GST and delivery."
+    }
+  ],
+  "action": {
+    "href": "/custom",
+    "label": "Request a custom model"
+  }
+},
+{
+  "slug": "custom-action-figures-india",
+  "title": "Custom action figures and character figurines in India",
+  "description": "Plan a custom figure, including pose, articulation, scale and reference photographs.",
+  "sections": [
+    {
+      "heading": "Display figures versus articulated action figures",
+      "text": "Static collectibles and articulated action figures have different design requirements. Moving joints require clearance, suitable materials and testing. Ask whether articulation is supported before ordering; it is not automatically included."
+    },
+    {
+      "heading": "Reference images and scale",
+      "text": "Supply clear views of the character, specify its pose and choose a height suitable for your shelf. Include accessories or a base if needed. Fine details may need simplification or thicker features for manufacturing."
+    },
+    {
+      "heading": "Confirm the design before production",
+      "text": "Use the custom request form to communicate the desired finish and size. The team reviews the requirements before confirming feasibility, price and delivery arrangements. Only provide references you have permission to use."
+    }
+  ],
+  "action": {
+    "href": "/custom",
+    "label": "Request a custom model"
+  }
+},
+{
+  "slug": "custom-cosplay-helmets-masks-india",
+  "title": "Custom 3D printed cosplay helmets and masks in India",
+  "description": "Prepare measurements and references for custom cosplay masks, helmets and props.",
+  "sections": [
+    {
+      "heading": "Display prop or wearable cosplay?",
+      "text": "Decide whether the helmet or mask is for display or intended to be worn. Wearable designs require attention to fit, visibility, ventilation and weight. A costume prop is not protective equipment and must not be used as a safety helmet."
+    },
+    {
+      "heading": "Supply useful measurements",
+      "text": "Measure head circumference and the relevant width and height, accounting for padding and hair. Send reference photographs or drawings. Ask whether the required fit, material and dimensions can be achieved before ordering."
+    },
+    {
+      "heading": "Plan assembly and finish",
+      "text": "Large props may need printing in sections. Confirm whether assembly, surface finishing and painting are included and how the finished piece will be packed. Request a quote before committing to an event deadline."
+    }
+  ],
+  "action": {
+    "href": "/custom",
+    "label": "Request a custom model"
+  }
+},
+{
+  "slug": "3d-printed-toys-and-personalized-gifts",
+  "title": "3D printed toys, collectibles and personalized gift ideas in India",
+  "description": "Choose a display model or personalized 3D printed gift suited to the recipient.",
+  "sections": [
+    {
+      "heading": "Match the gift to the recipient",
+      "text": "A character statue, miniature display piece or personalized model can suit a collector. Choose a theme they enjoy and check the display space. For a personal gift, share photos and details that make the subject recognizable."
+    },
+    {
+      "heading": "Check suitability before buying",
+      "text": "Not every 3D printed figure is a toy. Small parts, pointed details and fragile accessories may be unsuitable for children. Unless age suitability and safety testing are confirmed, treat a collectible as a decorative display item."
+    },
+    {
+      "heading": "Budget and delivery",
+      "text": "Compare available sizes and the actual price including applicable GST and delivery. For personalized items, allow time for design review and production; confirm the timeline directly before ordering for an occasion."
+    }
+  ],
+  "action": {
+    "href": "/shop",
+    "label": "Browse available models"
+  }
+},
+{
+  "slug": "bulk-3d-printing-india",
+  "title": "Bulk 3D printing orders in India: a buyer's checklist",
+  "description": "Prepare a bulk custom model enquiry for an event, business or collector group.",
+  "sections": [
+    {
+      "heading": "Specify quantity and design",
+      "text": "State the number of pieces, dimensions, design files or reference images and finish. List different designs or sizes separately. Clear specifications help a manufacturer assess the order consistently."
+    },
+    {
+      "heading": "Review a sample before a batch",
+      "text": "For repeated models, discuss sample or design approval before committing to the quantity. Production time, packing and consistency depend on design complexity and manufacturing capacity. Confirm the review process."
+    },
+    {
+      "heading": "Request an accurate quote",
+      "text": "Share quantity, deadline, delivery destination and any packaging requirements through the Voxel3D contact page. Confirm the final price and delivery plan rather than assuming a volume discount or turnaround."
+    }
+  ],
+  "action": {
+    "href": "/custom",
+    "label": "Request a custom model"
+  }
+},
+{
+  "slug": "3d-printing-price-per-gram",
+  "title": "3D printing price per gram: what does it include?",
+  "description": "Understand why weight is only one part of the price of a finished 3D printed model.",
+  "sections": [
+    {
+      "heading": "Weight is not the entire cost",
+      "text": "A per-gram estimate accounts for material consumption, but printing time, support structures, machine use and waste affect manufacturing costs too. Models of identical weight can take different amounts of time."
+    },
+    {
+      "heading": "Consider modelling and finishing",
+      "text": "Custom figurines may require design preparation, support removal, surface finishing or assembly. Ask which steps are included in the quotation. The weight of a finished model may differ from total material consumed."
+    },
+    {
+      "heading": "Compare the complete quote",
+      "text": "Instead of assuming one nationwide per-gram rate, compare quotations for the same material, dimensions and finish. Check GST and delivery. Use the custom studio to request an estimate for your design."
+    }
+  ],
+  "action": {
+    "href": "/custom",
+    "label": "Request a custom model"
+  }
+},
+{
+  "slug": "resin-vs-pla-3d-printed-figurines",
+  "title": "Resin vs PLA 3D printed figurines: choosing a material",
+  "description": "Compare common resin and PLA printing methods for display models and collectibles.",
+  "sections": [
+    {
+      "heading": "Detail and printing method",
+      "text": "Many resin printers cure liquid photopolymer in layers and can reproduce fine details. PLA is commonly printed using fused filament fabrication. Layer visibility depends on the printer, settings and design, not only material."
+    },
+    {
+      "heading": "Durability and finishing",
+      "text": "Resin formulations vary in brittleness and PLA can soften with heat. Both may need surface preparation before painting. Follow material-specific care guidance and keep display models away from excessive heat and sunlight."
+    },
+    {
+      "heading": "Choose based on actual specifications",
+      "text": "Ask which material is used, whether the item is finished or painted and how thin features are supported. Do not assume every model is made of resin or PLA. Review the specification and photographs before buying."
+    }
+  ],
+  "action": {
+    "href": "/shop",
+    "label": "Browse available models"
+  }
+}
 ] as const;

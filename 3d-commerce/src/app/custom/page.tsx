@@ -94,6 +94,7 @@ export default function CustomPage() {
                 </p>
               </div>
 
+              <p className="mx-auto mb-5 max-w-2xl text-center text-sm leading-6 text-muted">For cosplay helmets, masks, custom character figures, personalized gifts and bulk requests, see our <Link className="text-primary underline" href="/3d-printing-services">3D printing services in India</Link> for requirements and feasibility guidance.</p>
               <CustomForm
                 key={formKey}
                 body={body}

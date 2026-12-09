@@ -25,6 +25,7 @@ const helpLinks = [
   { label: "FAQ", href: "/faq" },
   { label: "Shipping & Returns", href: "/shipping" },
   { label: "Care Guide", href: "/care" },
+  { label: "3D Printing Services", href: "/3d-printing-services" },
   { label: "3D Printing Guides", href: "/blog" },
   { label: "Custom Orders", href: "/custom" },
   { label: "Contact", href: "/contact" },
