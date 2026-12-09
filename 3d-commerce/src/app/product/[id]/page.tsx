@@ -87,7 +87,7 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
   const description = (product.seoDescription?.trim() || product.description?.trim() || fallbackDescription).replace(/\s+/g, " ").slice(0, 160);
   const seoTitle = product.seoTitle?.trim();
   const images = productImageUrls(product).slice(0, 4);
-  const title = seoTitle || `${product.name} — 3D Printed Figure`;
+  const title = seoTitle || `${product.name} — 3D Printed Model | Voxel3D`;
   const canonical = product.canonicalUrl?.trim() || absoluteUrl(path);
 
   return {

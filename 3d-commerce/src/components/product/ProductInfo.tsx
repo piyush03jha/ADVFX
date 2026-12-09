@@ -7,6 +7,7 @@ import { WishlistButton } from "@/components/ui/WishlistButton";
 import type { StorefrontProduct } from "@/lib/catalog-api";
 
 import { describeForSize } from "@/lib/size-description";
+import { priceIncludingGst } from "@/lib/merchant-price";
 
 import { ProductActions } from "./ProductActions";
 import { useSelectedVariant } from "./SelectedVariantContext";
@@ -119,12 +120,12 @@ export function ProductInfo({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="text-2xl font-bold tracking-tight text-foreground">
-            ₹{selectedPrice.toLocaleString("en-IN")}
+            ₹{priceIncludingGst(selectedPrice, product.gstRateBps).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
           </div>
 
           {selectedOldPrice !== undefined && selectedOldPrice > selectedPrice ? (
             <span className="text-sm text-muted line-through">
-              ₹{selectedOldPrice.toLocaleString("en-IN")}
+              ₹{priceIncludingGst(selectedOldPrice, product.gstRateBps).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
             </span>
           ) : null}
 
@@ -141,7 +142,7 @@ export function ProductInfo({
         />
       </div>
 
-      <p className="mt-1 text-[10px] text-muted">{`Excludes ${((product.gstRateBps ?? 1800) / 100).toFixed(0)}% GST and delivery, added at checkout`}</p>
+      <p className="mt-1 text-xs text-muted">Includes applicable GST. Base price ₹{selectedPrice.toLocaleString("en-IN")}; delivery calculated at checkout.</p>
 
       {/* ==================================================
           DESCRIPTION
