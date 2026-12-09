@@ -12,7 +12,7 @@ import { Card } from "@/components/ui/Card";
 import { IconButton } from "@/components/ui/IconButton";
 import { Section } from "@/components/ui/Section";
 import { resolveMediaUrl } from "@/lib/media-url";
-import type { CatalogProduct } from "@/lib/catalog-api";
+import type { CategoryImageProduct } from "@/lib/home-catalog";
 import { getPublicCategoryProductCount, getVisibleShopCategories } from "@/lib/category-hierarchy.mjs";
 
 type Category = {
@@ -29,7 +29,7 @@ type Category = {
   children?: Array<{ _count?: { products: number } }>;
 };
 
-export function ShopByCategory({ initialProducts = [] }: { initialProducts?: CatalogProduct[] }) {
+export function ShopByCategory({ initialProducts = [] }: { initialProducts?: CategoryImageProduct[] }) {
   const shouldReduceMotion = useReducedMotion();
   const [categories, setCategories] = useState<Category[]>([]);
 

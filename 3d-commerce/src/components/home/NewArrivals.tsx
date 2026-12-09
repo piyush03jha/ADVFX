@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { mapCatalogProducts, type CatalogProduct, type StorefrontProduct } from "@/lib/catalog-api";
 import { ProductCard } from "./ProductCard";
 
-export function NewArrivals({ initialProducts = [] }: { initialProducts?: CatalogProduct[] }) {
+export function NewArrivals({ initialProducts = [], catalogLoaded = false }: { initialProducts?: CatalogProduct[]; catalogLoaded?: boolean }) {
   const shouldReduceMotion = useReducedMotion();
   const [products, setProducts] = useState<StorefrontProduct[]>(() =>
     mapCatalogProducts(initialProducts.filter((product) => product.status === "ACTIVE"))
@@ -24,7 +24,7 @@ export function NewArrivals({ initialProducts = [] }: { initialProducts?: Catalo
   );
 
   useEffect(() => {
-    if (initialProducts.length > 0) return;
+    if (catalogLoaded || initialProducts.length > 0) return;
     let cancelled = false;
     fetch("/api/products")
       .then(async (response) => {
@@ -40,7 +40,7 @@ export function NewArrivals({ initialProducts = [] }: { initialProducts?: Catalo
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [initialProducts.length]);
+  }, [initialProducts.length, catalogLoaded]);
 
   const animationInitial = shouldReduceMotion ? false : { opacity: 0, y: 20 };
   const animationWhileInView = shouldReduceMotion ? undefined : { opacity: 1, y: 0 };

@@ -9,6 +9,7 @@ import dynamic from "next/dynamic";
 import { getBackendApiUrl } from "@/lib/backend-api";
 import { faqItems, type FAQItem } from "@/config/faq";
 import type { CatalogProduct } from "@/lib/catalog-api";
+import { selectHomeCatalog } from "@/lib/home-catalog";
 import { JsonLd } from "@/components/seo/JsonLd";
 import {
   CUSTOM_ORDER_STEPS,
@@ -152,6 +153,7 @@ async function HomeCatalog() {
   ]);
 
   const featured = products.slice(0, 8);
+  const { bestSellers, newArrivals, categoryImages } = selectHomeCatalog(products);
   // Live catalog facts: the count and category names come from the same API data
   // that renders the product sections below.
   const catalogFact = describeCatalog(
@@ -246,11 +248,11 @@ async function HomeCatalog() {
           }}
         />
 
-        <BestSellers initialProducts={products} catalogFact={catalogFact} />
+        <BestSellers initialProducts={bestSellers} catalogFact={catalogFact} catalogLoaded={products.length > 0} />
 
-        <ShopByCategory initialProducts={products} />
+        <ShopByCategory initialProducts={categoryImages} />
 
-        <NewArrivals initialProducts={products} />
+        <NewArrivals initialProducts={newArrivals} catalogLoaded={products.length > 0} />
 
         <CustomBuild />
 
