@@ -13,6 +13,11 @@ function text(value: string) {
 }
 
 export async function GET() {
+  // Keep third-party catalog image discovery off while B2 bandwidth is limited.
+  // This does not change storefront metadata, prices or customer asset delivery.
+  if (process.env.MERCHANT_FEED_ENABLED !== "true") {
+    return new Response("Merchant feed disabled", { status: 404, headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
+  }
   try {
     const response = await fetch(getBackendApiUrl("products"), { next: { revalidate: 300, tags: ["catalog-products"] }, headers: { Accept: "application/json" } });
     if (!response.ok) return unavailable();
