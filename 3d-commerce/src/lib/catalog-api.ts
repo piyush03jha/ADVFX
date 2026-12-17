@@ -252,6 +252,11 @@ function modelMedia(product: CatalogProduct) {
   const media = Array.isArray(product.media) ? product.media : [];
   return media.filter((item) => item?.type === "MODEL_PREVIEW" && typeof item.url === "string" && item.url.trim());
 }
+function modelUrl(url: string): string {
+  // Only normalize legacy keys. Keep existing proxy paths and signed URLs intact.
+  const value = url.trim();
+  return assetUrl(/^\/?(?:storage\/)?products\//.test(value) ? resolveMediaUrl(value) ?? "" : value);
+}
 function primaryModel(product: CatalogProduct): string {
   const models = modelMedia(product);
   const primary = models.find((media) => media.isPrimary) ?? models[0];
@@ -262,14 +267,14 @@ function primaryModel(product: CatalogProduct): string {
       if (parsed.pathname.startsWith("/api/assets/products/")) return parsed.pathname;
     } catch { /* fall through */ }
   }
-  return assetUrl(primary.url);
+  return modelUrl(primary.url);
 }
 function highDetailModel(product: CatalogProduct): string | undefined {
   const models = modelMedia(product);
   const primary = models.find((media) => media.isPrimary) ?? models[0];
   if (primary?.altText !== LIGHTWEIGHT_MODEL_LABEL) return undefined;
   const hd = models.find((media) => media.altText === HIGH_DETAIL_MODEL_LABEL && media.url !== primary.url);
-  return hd ? assetUrl(hd.url) || undefined : undefined;
+  return hd ? modelUrl(hd.url) || undefined : undefined;
 }
 
 export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
