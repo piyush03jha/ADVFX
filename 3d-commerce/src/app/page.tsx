@@ -53,7 +53,7 @@ export const metadata: Metadata = {
 
 async function loadProducts(): Promise<CatalogProduct[]> {
   try {
-    const response = await fetch(getBackendApiUrl("products"), {
+    const response = await fetch(getBackendApiUrl("products?view=home"), {
       next: { revalidate: 3600, tags: ["catalog-products"] },
       headers: { Accept: "application/json" },
     });

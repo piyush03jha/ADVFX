@@ -4,11 +4,12 @@ import { ADMIN_COOKIE } from "@/app/api/auth/admin/login/route";
 import { getBackendApiUrl, backendFetch } from "@/lib/backend-api";
 import { revalidateProductCatalog } from "@/lib/revalidate-catalog";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const search = new URL(request.url).searchParams.get("view") === "search";
   try {
     // Public storefront catalog responses can be cached briefly to support
     // homepage/product rendering without making the backend a per-request bottleneck.
-    const response = await backendFetch(getBackendApiUrl("products"), {
+    const response = await backendFetch(getBackendApiUrl(search ? "products?view=search" : "products"), {
       next: { revalidate: 60, tags: ["catalog-products"] },
       headers: { Accept: "application/json" },
     });

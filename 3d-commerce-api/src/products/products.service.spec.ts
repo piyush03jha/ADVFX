@@ -23,6 +23,32 @@ describe('ProductsService', () => {
     service = new ProductsService(prisma, storage);
   });
 
+  it('keeps all homepage categories but loads details only for the visible cards', async () => {
+    const rows = Array.from({ length: 275 }, (_, i) => ({
+      id: String(i), category: { name: String(i) }, createdAt: new Date(i),
+      metrics: { unitsSold: 275 - i }, status: 'ACTIVE',
+    }));
+    prisma.product.findMany.mockResolvedValueOnce(rows).mockImplementationOnce(({ where }) =>
+      rows.filter(row => where.id.in.includes(row.id)).map(row => ({ ...row, variants: [row.id] })));
+    prisma.productReview.groupBy.mockResolvedValue([]);
+    prisma.siteSetting.findUnique.mockResolvedValue(null);
+    const result = await service.homeCatalog();
+    expect(result).toHaveLength(275);
+    expect(result.filter(row => 'variants' in row).map(row => row.id))
+      .toEqual(['0', '1', '2', '3', '271', '272', '273', '274']);
+    expect(result[0]).toMatchObject({ isBestseller: true });
+    expect(result[20]).toMatchObject({ category: { name: '20' } });
+    expect(prisma.product.findMany.mock.calls[0][0].select.variants).toBeUndefined();
+  });
+
+  it('searches all active products without fetching media or prices', async () => {
+    await service.searchIndex();
+    expect(prisma.product.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, description: true, category: { select: { name: true } } },
+    }));
+  });
+
   it('filters and sorts the shop by active variant prices, not the legacy product price', async () => {
     const variantProduct = (id: string, createdAt: string, amounts: number[]) => ({
       id,

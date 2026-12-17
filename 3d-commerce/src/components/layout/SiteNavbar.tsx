@@ -26,7 +26,7 @@ import {
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
-import type { HeroProduct } from "@/config/hero-products";
+
 import { useAuth } from "@/context/AuthContext";
 
 const navItems = [
@@ -97,7 +97,7 @@ export function Navbar() {
   const accountHref = user ? "/account" : "/login";
   const accountLabel = user ? "My account" : "Sign in";
 
-  const [searchProducts, setSearchProducts] = useState<HeroProduct[]>([]);
+  const [searchProducts, setSearchProducts] = useState<Array<{ id: string; name: string; description: string; category: string }>>([]);
 
   useEffect(() => {
     if (!isMobileMenuOpen) return;
@@ -116,70 +116,34 @@ export function Navbar() {
     };
   }, [isMobileMenuOpen]);
 
+  const needsIndex = searchQuery.trim().length >= 3 && !searchProducts.length;
   useEffect(() => {
-    if (searchQuery.trim().length < 3) {
-      setSearchProducts([]);
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadSearchProducts = async () => {
+    if (!needsIndex) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch(
-          "/api/products",
-          { cache: "no-store" },
-        );
-
+        const response = await fetch("/api/products?view=search", { signal: controller.signal });
         if (!response.ok) return;
-
-        const products = (await response.json()) as Array<{
-          id: string;
-          slug: string;
-          name: string;
-          description?: string | null;
-          category?: { name?: string | null } | null;
-          prices?: Array<{ amountMinor: number; currency: string }>;
-          media?: Array<{ type: string; url: string }>;
+        const products = await response.json() as Array<{
+          id: string; name: string; description?: string | null; category?: { name?: string } | null;
         }>;
-
-        if (cancelled) return;
-
-        setSearchProducts(
-          products.slice(0, 20).map((product) => ({
+        if (!controller.signal.aborted) {
+          setSearchProducts(products.map(product => ({
             id: product.id,
-            slug: product.slug,
             name: product.name,
             description: product.description ?? "",
-            price:
-              (product.prices?.find((price) => price.currency === "INR") ??
-                product.prices?.[0])?.amountMinor
-                ? ((product.prices?.find((price) => price.currency === "INR") ??
-                    product.prices?.[0])?.amountMinor ?? 0) / 100
-                : 0,
-            currency:
-              product.prices?.find((price) => price.currency === "INR")
-                ?.currency ??
-              product.prices?.[0]?.currency ??
-              "INR",
-            model:
-              product.media?.find((media) => media.type === "MODEL_PREVIEW")
-                ?.url ?? "",
             category: product.category?.name ?? "",
-            metrics: [],
-          })),
-        );
+          })));
+        }
       } catch {
-        if (!cancelled) setSearchProducts([]);
+        // Suggestions are optional. Submitting the query still opens the shop.
       }
-    };
-
-    void loadSearchProducts();
-
+    }, 180);
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [searchQuery]);
+  }, [needsIndex]);
 
   const suggestions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();

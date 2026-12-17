@@ -58,39 +58,42 @@ export async function uploadConversionDirect(
   const post = async (
     path: string,
     body: unknown,
-    requestSignal: AbortSignal | undefined = signal,
+    requestSignal: AbortSignal | null | undefined = signal,
   ) => {
-    // The admin proxy answers 502/503/504 when its call to the API fails
-    // transiently (restart, dropped connection). Retry a couple of times before
-    // surfacing "Upload request failed".
-    let response: Response;
-    for (let attempt = 0; ; attempt += 1) {
+    // Completion is idempotent by job ID. Retry past the API's 30s
+    // COMPLETING lease, without repeating the file PUTs or creating a job.
+    const completing = path.endsWith("/complete");
+    const delays = completing ? [1000, 2000, 4000, 8000, 16000, 5000] :
+      path === "/upload" ? [700, 1400] : [];
+    const payload = JSON.stringify(body);
+    for (let attempt = 0; ; attempt++) {
+      requestSignal?.throwIfAborted();
+      let response: Response;
       try {
         response = await fetch(base + path, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: payload,
           signal: requestSignal,
           cache: "no-store",
         });
       } catch (error) {
-        if (requestSignal?.aborted || attempt >= 2) throw error;
-        await new Promise((resolve) => window.setTimeout(resolve, 700 * (attempt + 1)));
+        if (requestSignal?.aborted || attempt >= delays.length) throw error;
+        await new Promise(resolve => window.setTimeout(resolve, delays[attempt]));
         continue;
       }
-      if (![502, 503, 504].includes(response.status) || attempt >= 2) break;
-      await new Promise((resolve) => window.setTimeout(resolve, 700 * (attempt + 1)));
+      const data = await response.json().catch(() => null);
+      if (response.ok && data) return data;
+      const retryable = [502, 503, 504].includes(response.status) ||
+        (completing && (response.ok || [408, 409, 429, 500].includes(response.status)));
+      if (!retryable || attempt >= delays.length) {
+        if (completing && retryable) {
+          throw new Error("Could not confirm upload. Check conversion status before uploading again.");
+        }
+        throw new Error(data?.message ?? data?.error ?? `Upload request failed (${response.status})`);
+      }
+      await new Promise(resolve => window.setTimeout(resolve, delays[attempt]));
     }
-
-    const data = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(
-        data?.message ?? data?.error ?? `Upload request failed (${response.status})`,
-      );
-    }
-
-    return data;
   };
 
   const session = (await post("/upload", {
@@ -130,21 +133,16 @@ export async function uploadConversionDirect(
           throw new DOMException("Upload cancelled", "AbortError");
         }
 
-        if (!navigator.onLine) {
+        if (navigator.onLine === false) {
           await new Promise<void>((resolve, reject) => {
-            const handleOnline = () => {
+            const cleanup = () => {
               window.removeEventListener("online", handleOnline);
-              resolve();
+              controller.signal.removeEventListener("abort", handleAbort);
             };
+            const handleOnline = () => { cleanup(); resolve(); };
+            const handleAbort = () => { cleanup(); reject(controller.signal.reason); };
             window.addEventListener("online", handleOnline, { once: true });
-
-            if (signal) {
-              const handleAbort = () => {
-                window.removeEventListener("online", handleOnline);
-                reject(new DOMException("Upload cancelled", "AbortError"));
-              };
-              signal.addEventListener("abort", handleAbort, { once: true });
-            }
+            controller.signal.addEventListener("abort", handleAbort, { once: true });
           });
         }
 
@@ -177,7 +175,7 @@ export async function uploadConversionDirect(
         });
 
         doneBytes += blob.size;
-        onProgress(Math.round((doneBytes / file.size) * 100));
+        onProgress(doneBytes === file.size ? 100 : Math.floor((doneBytes / file.size) * 100));
         return;
       } catch (error) {
         const status =
@@ -229,7 +227,7 @@ export async function uploadConversionDirect(
     await post(
       `/${session.jobId}/abort`,
       { uploadId: session.uploadId },
-      undefined,
+      null,
     ).catch(() => undefined);
     throw firstUploadFailure ?? error;
   } finally {

@@ -16,7 +16,7 @@ import { CreateProductReviewDto } from './dto/create-product-review.dto';
 import { StorageService } from '../storage/storage.service';
 import sharp from 'sharp';
 import { createHmac } from 'node:crypto';
-import { calculateManufacturingPrice, normalizePricingSize, requiresWeightForPricing } from '../pricing/manufacturing-pricing';
+import { createPricingCache, calculateManufacturingPrice, normalizePricingSize, requiresWeightForPricing } from '../pricing/manufacturing-pricing';
 import { sellsInSizes, sizeVariantsOf } from './product-sizes';
 import { recalculateFixedSizePrice } from './fixed-size-price';
 
@@ -139,16 +139,18 @@ export class ProductsService {
       where: { productId, isActive: true },
       select: { id: true, name: true, size: true, weightGrams: true, price: { select: { priceOverrideMinor: true } } },
     });
+    const cache = createPricingCache();
     for (const variant of variants) {
       // A manually set size price stays as the admin entered it.
       if (variant.price?.priceOverrideMinor != null) continue;
-      const sizeKey = normalizePricingSize(variant.name) || normalizePricingSize(variant.size);
-      const perKgRule = await tx.materialPricingRule.findFirst({ where: { material: { equals: material, mode: 'insensitive' }, sizeKey: { in: [sizeKey, 'all'] }, isActive: true, pricePerKgMinor: { gt: 0 } } });
-      if (perKgRule && variant.weightGrams == null) {
+      if (variant.weightGrams == null && await requiresWeightForPricing(tx, {
+        material, size: variant.size, variantName: variant.name,
+      })) {
         await tx.productVariantPrice.updateMany({ where: { variantId: variant.id }, data: { isActive: false } });
         continue;
       }
       const calculated = await calculateManufacturingPrice(tx, {
+        cache,
         productId,
         material,
         size: variant.size,
@@ -346,16 +348,9 @@ export class ProductsService {
     return { message: 'Product variant deactivated successfully' };
   }
 
-  async findAll() {
-    const products = await this.prisma.product.findMany({
-      where: { status: 'ACTIVE' },
-      include: {
-        ...this.publicProductInclude(),
-        metrics: true,
-      },
-      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
-    });
-
+  private bestsellers(products: Array<{ id: string; metrics: {
+    unitsSold: number; purchaseCount: number; cartAddCount: number; viewCount: number;
+  } | null }>) {
     const bestsellerScores = products
       .map((product) => ({
         id: product.id,
@@ -368,9 +363,72 @@ export class ProductsService {
       .sort((a, b) => b.score - a.score)
       .slice(0, 8);
 
-    const bestsellerIds = new Set(bestsellerScores.map((item) => item.id));
-    const ratings = await this.reviewAggregates(products.map((product) => product.id));
-    const saleCampaign = await this.storefrontSaleCampaign();
+    return new Set(bestsellerScores.map((item) => item.id));
+  }
+
+  searchIndex() {
+    return this.prisma.product.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, description: true, category: { select: { name: true } } },
+      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async homeCatalog() {
+    // Keep the full category and SEO inventory. Only eight cards need prices and variants.
+    const rows = await this.prisma.product.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        id: true, name: true, slug: true, status: true, createdAt: true, updatedAt: true,
+        category: { select: { id: true, name: true, slug: true, parentId: true } },
+        media: {
+          where: { type: 'IMAGE', url: { not: '' } },
+          select: { type: true, url: true, isPrimary: true },
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1,
+        },
+        metrics: { select: { unitsSold: true, purchaseCount: true, cartAddCount: true, viewCount: true } },
+      },
+    });
+    const top = this.bestsellers(rows);
+    const best = rows.filter(row => top.has(row.id)).slice(0, 4);
+    const recent = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 4);
+    const ids = [...new Set([...best, ...recent].map(row => row.id))];
+    if (!ids.length) return [];
+    const [details, ratings, saleCampaign] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { id: { in: ids }, status: 'ACTIVE' },
+        include: { ...this.publicProductInclude(), files: false },
+      }),
+      this.reviewAggregates(ids),
+      this.storefrontSaleCampaign(),
+    ]);
+    const cards = new Map(details.map(product => [product.id, product]));
+    return rows.map(({ metrics, ...row }) => {
+      const card = cards.get(row.id);
+      return card ? {
+        ...card, metrics, saleCampaign, isBestseller: top.has(row.id),
+        rating: ratings.get(row.id)?.rating ?? 0,
+        reviewCount: ratings.get(row.id)?.reviewCount ?? 0,
+      } : row;
+    });
+  }
+
+  async findAll() {
+    const products = await this.prisma.product.findMany({
+      where: { status: 'ACTIVE' },
+      include: {
+        ...this.publicProductInclude(),
+        metrics: true,
+      },
+      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const bestsellerIds = this.bestsellers(products);
+    const [ratings, saleCampaign] = await Promise.all([
+      this.reviewAggregates(products.map((product) => product.id)),
+      this.storefrontSaleCampaign(),
+    ]);
 
     return products.map((product) => ({
       ...product,
@@ -457,7 +515,8 @@ export class ProductsService {
     let total: number;
     let page = requestedPage;
     let pageIds: string[];
-    let ratingMap: Map<string, { rating: number; reviewCount: number }>;
+    let existingRatings: Awaited<ReturnType<ProductsService['reviewAggregates']>> | undefined;
+    let existingSale: Awaited<ReturnType<ProductsService['storefrontSaleCampaign']>> | undefined;
 
     if (needsInMemory) {
       const [candidates, ratings, candidateSale] = await Promise.all([
@@ -489,7 +548,8 @@ export class ProductsService {
         this.reviewAggregates(),
         this.storefrontSaleCampaign(),
       ]);
-      ratingMap = ratings;
+      existingRatings = ratings;
+      existingSale = candidateSale;
 
       const rows = candidates
         .map((row) => {
@@ -552,11 +612,10 @@ export class ProductsService {
         take: pageSize,
       });
       pageIds = ids.map((row) => row.id);
-      ratingMap = await this.reviewAggregates(pageIds);
     }
 
-    const products = pageIds.length
-      ? await this.prisma.product.findMany({
+    const pageProducts = pageIds.length
+      ? this.prisma.product.findMany({
           where: { id: { in: pageIds } },
           include: {
             category: { include: { parent: { select: { id: true, ordersEnabled: true } } } },
@@ -588,10 +647,14 @@ export class ProductsService {
             metrics: true,
           },
         })
-      : [];
+      : Promise.resolve([] as never[]);
 
-    const saleCampaign = await this.storefrontSaleCampaign();
-    const byId = new Map(products.map((product) => [product.id, product]));
+    const [products, ratingMap, saleCampaign] = await Promise.all([
+      pageProducts,
+      existingRatings ?? this.reviewAggregates(pageIds),
+      existingSale ?? this.storefrontSaleCampaign(),
+    ]);
+    const byId = new Map(products.map((product) => [product.id, product] as const));
     const items = pageIds
       .map((id) => byId.get(id))
       .filter((product): product is NonNullable<typeof product> => Boolean(product))
@@ -667,6 +730,7 @@ export class ProductsService {
    * hero table.
    */
   async findHeroProducts() {
+    const [limit, saleCampaign] = await Promise.all([this.heroLimit(), this.storefrontSaleCampaign()]);
     const products = await this.prisma.product.findMany({
       where: {
         status: 'ACTIVE',
@@ -680,10 +744,8 @@ export class ProductsService {
       },
       include: this.heroProductInclude(),
       orderBy: { createdAt: 'desc' },
-      take: await this.heroLimit(),
+      take: limit,
     });
-
-    const saleCampaign = await this.storefrontSaleCampaign();
     return products
       .map((product) => {
         const hero = this.toHeroProduct(product);
@@ -1160,7 +1222,7 @@ export class ProductsService {
         where: { id },
         include: this.productInclude(),
       });
-    });
+    }, { maxWait: 5000, timeout: 20000 });
   }
 
   async remove(id: string) {

@@ -92,6 +92,11 @@ export class ThreeDConversionService {
           completedAt: new Date(),
         },
       }).catch(() => undefined);
+      // Storage fetch rejects with TypeError on a dropped connection. The
+      // failed session was cleaned up above, so the client can start again.
+      if (error instanceof TypeError && error.message === "fetch failed") {
+        throw new ServiceUnavailableException("Storage connection failed. Please retry the upload.");
+      }
       throw error;
     }
   }

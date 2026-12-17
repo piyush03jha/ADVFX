@@ -143,7 +143,7 @@ export default function AdminProductCard({product:p,...props}:Props){const {cate
             </div>
           </div>
           {assetBusy&&uploadProgress[p.id]!==undefined&&<div className="mt-3">
-            <div className="mb-1 flex items-center justify-between text-[9px] text-muted"><span>Uploading files…</span><span>{uploadProgress[p.id]}%</span></div>
+            <div className="mb-1 flex items-center justify-between text-[9px] text-muted"><span>{uploadProgress[p.id] === 100 ? "Finalizing upload…" : "Uploading files…"}</span><span>{uploadProgress[p.id]}%</span></div>
             <div className="h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full bg-foreground transition-all" style={{width:uploadProgress[p.id]+"%"}} /></div>
           </div>}
           {assetMessage&&<p className="mt-3 text-[10px] text-muted">{assetMessage}</p>}

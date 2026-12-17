@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { IconPlus, IconRefresh, IconSearch, IconUpload, IconBox } from "@tabler/icons-react";
 import AdminProductCard from "@/components/admin/AdminProductCard";
 import { AdminToast } from "@/components/admin/AdminToast";
@@ -51,7 +51,7 @@ export default function AdminProducts(){
         for(const job of jobs){
           if(job.targetProductId&&!latest[job.targetProductId])latest[job.targetProductId]=job;
         }
-        setConversionJobs(latest);
+        setConversionJobs(previous => JSON.stringify(previous) === JSON.stringify(latest) ? previous : latest);
         setConversionStatusError("");
       }catch{
         if(!cancelled)setConversionStatusError("Model conversion status is temporarily unavailable. Refresh to retry.");
@@ -200,12 +200,35 @@ export default function AdminProducts(){
     }catch(e){setMessage(e instanceof Error?e.message:"Unable to create product.")}finally{setSaving(false)}
   }
 
+  const originalSpecs = useRef<Record<string, string | boolean>>({});
   function startProductEdit(p:Product){
-    setEditingProduct(p.id);const productCategory=data.categories.find(category=>category.id===p.category?.id);const parentId=productCategory?.parentId||productCategory?.id||"";setEditParentCategoryId(parentId);setEditForm({name:p.name,slug:p.slug,description:p.description||"",categoryId:p.category?.id||"",status:p.status,ordersEnabled:p.ordersEnabled,isFeatured:p.isFeatured,isTrending:p.isTrending,isBestseller:p.isBestseller,badge:p.badge||"",material:p.material||"",dimensions:p.dimensions||"",height:p.height||"",base:p.base||"",packaging:p.packaging||"",weight:p.weight||""});
+    setEditingProduct(p.id);const productCategory=data.categories.find(category=>category.id===p.category?.id);const parentId=productCategory?.parentId||productCategory?.id||"";setEditParentCategoryId(parentId);originalSpecs.current={name:p.name,slug:p.slug,description:p.description||"",categoryId:p.category?.id||"",status:p.status,ordersEnabled:p.ordersEnabled,isFeatured:p.isFeatured,isTrending:p.isTrending,isBestseller:p.isBestseller,badge:p.badge||"",material:p.material||"",dimensions:p.dimensions||"",height:p.height||"",base:p.base||"",packaging:p.packaging||"",weight:p.weight||""};
+    setEditForm({...originalSpecs.current});
   }
   async function saveProductEdit(id:string){
     setSaving(true);setMessage("");
-    try{const payload={...editForm,name:String(editForm.name).trim(),slug:String(editForm.slug).trim(),description:String(editForm.description||""),categoryId:String(editForm.categoryId||"")||undefined,status:String(editForm.status),ordersEnabled:Boolean(editForm.ordersEnabled),isFeatured:Boolean(editForm.isFeatured),isTrending:Boolean(editForm.isTrending),isBestseller:Boolean(editForm.isBestseller),badge:String(editForm.badge||"")||undefined,material:String(editForm.material||"")||undefined,dimensions:String(editForm.dimensions||"")||undefined,height:String(editForm.height||"")||undefined,base:String(editForm.base||"")||undefined,packaging:String(editForm.packaging||"")||undefined,weight:String(editForm.weight||"")||undefined};const r=await fetch("/api/products/"+id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});const d=await r.json().catch(()=>null);if(!r.ok)throw new Error(d?.message||"Unable to update product");setMessage("Product updated.");setEditingProduct(null);await load()}catch(e){setMessage(e instanceof Error?e.message:"Unable to update product")}finally{setSaving(false)}
+    try {
+      // Avoid overwriting concurrent flag changes and repricing unchanged products.
+      const payload = Object.fromEntries(Object.entries(editForm)
+        .filter(([key, value]) => originalSpecs.current[key] !== value)
+        .map(([key, value]) => [key, key === "categoryId" && !value ? null : value]));
+      if (Object.keys(payload).length) {
+        const response = await fetch("/api/products/" + id, {
+          method: "PATCH", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+          const data = await response.json().catch(() => null);
+          throw new Error(data?.message || data?.error || "Unable to update product");
+        }
+        setMessage("Product updated.");
+        await load();
+      }
+      setEditingProduct(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Unable to update product");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function openAssets(id:string){
@@ -324,7 +347,7 @@ export default function AdminProducts(){
           </label>
         </div>
         {productGlb&&<p className="mt-2 truncate text-[9px] text-muted">Selected: {productGlb.name}</p>}
-        {productGlb&&saving&&Object.values(uploadProgress).length>0&&<p className="mt-2 text-xs text-muted">Uploading source… {Math.max(...Object.values(uploadProgress))}%</p>}
+        {productGlb&&saving&&Object.values(uploadProgress).length>0&&<p className="mt-2 text-xs text-muted">{Math.max(...Object.values(uploadProgress)) === 100 ? "Finalizing upload…" : "Uploading source… " + Math.max(...Object.values(uploadProgress)) + "%"}</p>}
         <p className="mt-2 text-[10px] text-muted">Only the finished web-ready GLB is attached. Use a ZIP for files with external textures or buffers.</p>
       </div>
     </div><Button type="submit" variant="primary" size="sm" disabled={saving} className="mt-4">{saving?"Creating product…":"Create product"}</Button></form>
