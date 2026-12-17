@@ -7,17 +7,14 @@ import { revalidateProductCatalog } from "@/lib/revalidate-catalog";
 export async function GET(request: Request) {
   const search = new URL(request.url).searchParams.get("view") === "search";
   try {
-    // Only the search index is price-free.
     const response = await backendFetch(getBackendApiUrl(search ? "products?view=search" : "products"), {
-      ...(search ? { next: { revalidate: 60, tags: ["catalog-products"] } } : { cache: "no-store" as const }),
+      cache: "no-store",
       headers: { Accept: "application/json" },
     });
     const data = await response.json().catch(() => null);
     return NextResponse.json(data ?? { error: "Unable to load products." }, {
       status: response.status,
-      headers: search && response.ok
-        ? { "Cache-Control": "public, max-age=0, s-maxage=15, stale-while-revalidate=30" }
-        : { "Cache-Control": "private, no-store" },
+      headers: { "Cache-Control": "private, no-store" },
     });
   } catch {
     return NextResponse.json(

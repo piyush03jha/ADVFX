@@ -21,7 +21,7 @@ interface ProductPageProps {
 async function fetchProductReviewSummary(productId: string) {
   try {
     const response = await fetch(getBackendApiUrl(`products/${encodeURIComponent(productId)}/reviews`), {
-      next: { revalidate: 60 },
+      cache: "no-store",
     });
     if (!response.ok) return { rating: 0, reviewCount: 0 };
     const data = (await response.json()) as { summary?: { rating?: number; reviewCount?: number } };

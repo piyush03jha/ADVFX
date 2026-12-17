@@ -18,6 +18,9 @@ const product = {
 const api = createServer((req, res) => {
   const path = req.url.split("?")[0];
   const payload = {
+    "/site-content/faq": { value: [{ id: "sample", question: "When?", answer: product.name }] },
+    "/site-content/terms": { value: product.name },
+    "/products/hero": [product],
     "/categories": [category], "/products": [product],
     "/products/slug/price-test": product,
     "/products/shop": { items: [product], total: 1, page: 1, pageSize: 20, totalPages: 1 },
@@ -41,11 +44,28 @@ try {
   }
   for (const amount of [0, 123400, 167800]) {
     product.variants[1].price.amountMinor = amount;
+    product.name = "Updated model " + amount;
+    category.name = "New category " + amount;
+    for (const path of ["/api/products?view=search", "/api/products/hero", "/api/categories?includeInactive=false"]) {
+      const response = await fetch(origin + path);
+      assert.equal(response.status, 200, path);
+      assert.match(response.headers.get("cache-control") ?? "", /no-store/, path);
+      assert.equal((await response.json())[0].name, path.includes("categories") ? category.name : product.name);
+    }
+    for (const path of ["/terms", "/faq", "/about"]) {
+      const response = await fetch(origin + path);
+      const html = (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+      const value = path === "/about" ? category.name : product.name;
+      assert.ok(html.includes(value), path + " missing " + value);
+    }
     for (const path of ["/", "/shop", "/shop/sample", "/product/price-test"]) {
       const response = await fetch(origin + path);
       assert.equal(response.status, 200, path);
       const html = (await response.text()).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
         .replace(/<[^>]*>/g, "");
+      assert.match(response.headers.get("cache-control") ?? "", /no-store/, path);
+      assert.ok(html.includes(product.name), path + " missing " + product.name);
+      if (path === "/shop/sample") assert.ok(html.includes(category.name), "Stale category");
       const expected = amount ? "₹" + (amount / 100).toLocaleString("en-IN") : "Ask for price";
       assert.ok(html.includes(expected), path + " missing " + expected);
       if (amount) assert.ok(!html.includes("Ask for price"), path + " still unpriced");

@@ -116,13 +116,17 @@ export function Navbar() {
     };
   }, [isMobileMenuOpen]);
 
-  const needsIndex = searchQuery.trim().length >= 3 && !searchProducts.length;
+  // Reuse one response while typing. A new search gets current names.
+  const needsIndex = searchQuery.trim().length >= 3;
   useEffect(() => {
-    if (!needsIndex) return;
+    if (!needsIndex) {
+      setSearchProducts(previous => previous.length ? [] : previous);
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch("/api/products?view=search", { signal: controller.signal });
+        const response = await fetch("/api/products?view=search", { signal: controller.signal, cache: "no-store" });
         if (!response.ok) return;
         const products = await response.json() as Array<{
           id: string; name: string; description?: string | null; category?: { name?: string } | null;

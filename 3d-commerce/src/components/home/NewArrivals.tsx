@@ -8,35 +8,27 @@ import { Container } from "@/components/ui/Container";
 import { Section } from "@/components/ui/Section";
 
 import { useEffect, useState } from "react";
-import { mapCatalogProducts, type CatalogProduct, type StorefrontProduct } from "@/lib/catalog-api";
+import { mapCatalogProducts, type CatalogProduct } from "@/lib/catalog-api";
 import { ProductCard } from "./ProductCard";
 
 export function NewArrivals({ initialProducts = [], catalogLoaded = false }: { initialProducts?: CatalogProduct[]; catalogLoaded?: boolean }) {
   const shouldReduceMotion = useReducedMotion();
-  const [products, setProducts] = useState<StorefrontProduct[]>(() =>
-    mapCatalogProducts(initialProducts.filter((product) => product.status === "ACTIVE"))
-      .sort((a, b) => {
-        const left = a.createdAt ? Date.parse(a.createdAt) : 0;
-        const right = b.createdAt ? Date.parse(b.createdAt) : 0;
-        return right - left;
-      })
-      .slice(0, 4),
-  );
+  const [fallback, setFallback] = useState<CatalogProduct[]>([]);
+  const source = catalogLoaded || initialProducts.length ? initialProducts : fallback;
+  const products = mapCatalogProducts(source.filter(p => p.status === "ACTIVE")
+    .sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0))
+    .slice(0, 4));
 
   useEffect(() => {
     if (catalogLoaded || initialProducts.length > 0) return;
     let cancelled = false;
-    fetch("/api/products")
+    fetch("/api/products", { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("catalog");
         return (await response.json()) as CatalogProduct[];
       })
       .then((data) => {
-        if (!cancelled) setProducts(
-          mapCatalogProducts(data.filter((product) => product.status === "ACTIVE"))
-            .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""))
-            .slice(0, 4),
-        );
+        if (!cancelled) setFallback(data);
       })
       .catch(() => undefined);
     return () => { cancelled = true; };

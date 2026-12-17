@@ -18,12 +18,7 @@ async function proxy(request: Request, params: Promise<{ id: string }>, method: 
     const data = await response.json().catch(() => null);
 
     if (response.ok) {
-      try {
-        revalidateProductCatalog(id);
-      } catch (error) {
-        // The database write already committed. Do not tell the admin to repeat it.
-        console.error("Catalog revalidation failed after product save", id, error);
-      }
+      revalidateProductCatalog(id);
     } else if (method === "PATCH" && response.status >= 500) {
       const requestId = response.headers.get("x-request-id");
       const message = response.status === 500

@@ -1,3 +1,4 @@
+import { revalidateProductCatalog } from "@/lib/revalidate-catalog";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { ADMIN_COOKIE } from "@/app/api/auth/admin/login/route";
@@ -18,6 +19,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ revie
       },
     );
     const data = await response.json().catch(() => null);
+    if (response.ok) {
+      revalidateProductCatalog();
+    }
     return NextResponse.json(data ?? { error: "Review update failed." }, { status: response.status });
   } catch {
     return NextResponse.json({ error: "Admin service is unavailable." }, { status: 503 });

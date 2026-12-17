@@ -4,6 +4,15 @@ const SHOP_CATALOG_PATH = "/shop";
 const CATALOG_PRODUCTS_TAG = "catalog-products";
 
 export function revalidateProductCatalog(productId?: string) {
+  try {
+    expireCatalog(productId);
+  } catch (error) {
+    // Never report an already committed admin change as a failed save.
+    console.error("Catalog revalidation failed", productId, error);
+  }
+}
+
+function expireCatalog(productId?: string) {
   const normalizedId = productId?.trim();
 
   // Admin edits must show up on the very next storefront request. The "max"
@@ -21,5 +30,8 @@ export function revalidateProductCatalog(productId?: string) {
 
   // Refresh catalog listings and homepage product sections.
   revalidatePath(SHOP_CATALOG_PATH, "layout");
+  revalidatePath("/shop/[catogery]", "page");
+  revalidatePath("/about");
+  revalidatePath("/sitemap.xml");
   revalidatePath("/");
 }
