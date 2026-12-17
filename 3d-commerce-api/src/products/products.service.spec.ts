@@ -23,6 +23,23 @@ describe('ProductsService', () => {
     service = new ProductsService(prisma, storage);
   });
 
+  it('starts page one before the count completes and skips the ID query', async () => {
+    let finish!: (total: number) => void;
+    prisma.product.count.mockReturnValue(new Promise<number>(resolve => { finish = resolve; }));
+    prisma.product.findMany.mockResolvedValue([{ id: 'first' }, { id: 'next' }]);
+    prisma.productReview.groupBy.mockResolvedValue([]);
+    prisma.siteSetting.findUnique.mockResolvedValue(null);
+    const result = service.findShopPage({ page: 1, limit: 2, sort: 'featured' });
+    expect(prisma.product.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { status: 'ACTIVE', AND: [] }, take: 2, include: expect.any(Object),
+    }));
+    finish(5);
+    const page = await result;
+    expect(page.totalPages).toBe(3);
+    expect(page.items.map(item => item.id)).toEqual(['first', 'next']);
+    expect(prisma.product.findMany).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps all homepage categories but loads details only for the visible cards', async () => {
     const rows = Array.from({ length: 275 }, (_, i) => ({
       id: String(i), category: { name: String(i) }, createdAt: new Date(i),
@@ -75,7 +92,7 @@ describe('ProductsService', () => {
     // unpriced products never match an active price filter.
     expect(result.total).toBe(1);
     const idQuery = prisma.product.findMany.mock.calls[1][0];
-    expect(idQuery.where).toEqual({ id: { in: ['mid'] } });
+    expect(idQuery.where).toEqual({ status: 'ACTIVE', id: { in: ['mid'] } });
     // Variant prices are only loaded for the page that is returned.
     expect(idQuery.include.variants.take).toBeUndefined();
   });

@@ -11,6 +11,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { access, mkdir, unlink, writeFile, readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
+import sharp from "sharp";
 import { ObjectDiskCache } from "./object-disk-cache";
 import { B2Inventory, isBackblazeEndpoint } from "./b2-inventory";
 import { Readable } from "node:stream";
@@ -282,6 +283,39 @@ export class StorageService {
     const { createWriteStream } = await import("node:fs");
     const { pipeline } = await import("node:stream/promises");
     await pipeline(stream, createWriteStream(destination));
+  }
+
+  /** Build one fixed-size WebP from the cached source. A card and a later
+   * gallery view share the same B2 download, including on concurrent misses. */
+  async openCardImage(storageKey: string) {
+    if (!this.objectCache.enabled || !/^products\/[^/]+\/[a-f0-9]{64}\.webp$/.test(storageKey)) {
+      return this.openReadStream(storageKey);
+    }
+    try {
+      const card = await this.objectCache.getOrFill("card-480-v1:" + storageKey, async () => {
+        const source = await this.cachedObject(storageKey);
+        if (!source) throw new Error("Card source not cached");
+        const original = () => ({ stream: this.objectCache.readStream(source), size: source.size });
+        if (source.size < 16 * 1024) return original();
+        try {
+          const bytes = await sharp(source.path, { limitInputPixels: 16_000_000 })
+            .rotate()
+            .resize(480, 480, { fit: "inside", withoutEnlargement: true })
+            .webp({ quality: 76, effort: 3 })
+            .toBuffer();
+          return bytes.length < source.size
+            ? { stream: Readable.from(bytes), size: bytes.length }
+            : original();
+        } catch {
+          return original();
+        }
+      });
+      if (card) return { stream: this.objectCache.readStream(card), size: card.size };
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      // The full-size image remains usable when the disk cache is unavailable.
+    }
+    return this.openReadStream(storageKey);
   }
 
   async openReadStream(storageKey: string): Promise<{ stream: Readable; size?: number }> {

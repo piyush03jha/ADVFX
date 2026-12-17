@@ -15,7 +15,7 @@ import { WishlistButton } from "@/components/ui/WishlistButton";
 import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 import type { StorefrontProduct } from "@/lib/catalog-api";
-import { resolveMediaUrl } from "@/lib/media-url";
+import { cardImageUrl, resolveMediaUrl } from "@/lib/media-url";
 import { prefetchProductMedia, prefetchProductPhotos } from "@/lib/image-prefetch";
 
 export function ProductCard({ product }: { product: StorefrontProduct }) {
@@ -64,7 +64,7 @@ export function ProductCard({ product }: { product: StorefrontProduct }) {
         <Link href={`/product/${product.slug}`} aria-label={`View ${product.name}`} onPointerDown={() => prefetchProductPhotos(product)} onClick={() => prefetchProductMedia(product)} className="block">
           <div className="relative aspect-[1/0.82] overflow-hidden bg-surface-elevated/40 sm:aspect-[4/4.1]">
             <Image
-              src={imageSrc}
+              src={cardImageUrl(imageSrc)}
               alt={product.name}
               fill
               sizes="(max-width: 639px) 190px, (max-width: 1023px) 260px, 25vw"

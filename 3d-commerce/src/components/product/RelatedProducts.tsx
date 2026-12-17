@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import Image from "next/image";
-import { resolveMediaUrl } from "@/lib/media-url";
+import { cardImageUrl, resolveMediaUrl } from "@/lib/media-url";
 import { prefetchProductMedia, prefetchProductPhotos } from "@/lib/image-prefetch";
 
 import { IconArrowUpRight } from "@tabler/icons-react";
@@ -156,7 +156,7 @@ export function RelatedProducts({
                 "
               >
                 <Image
-                  src={resolveMediaUrl(product.image) ?? "/placeholder-product.webp"}
+                  src={cardImageUrl(resolveMediaUrl(product.image) ?? "/placeholder-product.webp")}
                   alt={product.name}
                   fill
                   sizes="(max-width: 640px) 190px, (max-width: 1024px) 240px, 25vw"

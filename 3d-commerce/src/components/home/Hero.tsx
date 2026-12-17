@@ -10,7 +10,7 @@ import {
 
 import Image from "next/image";
 import { manualMediaOnly } from "@/lib/media-budget";
-import { resolveMediaUrl } from "@/lib/media-url";
+import { cardImageUrl, resolveMediaUrl } from "@/lib/media-url";
 import { Container } from "@/components/ui/Container";
 import { Button } from "@/components/ui/Button";
 import { HOME_H1 } from "@/lib/site";
@@ -357,7 +357,7 @@ export function Hero() {
               onClick={() => setCanLoadHeroModel(true)}
             >
               <Image
-                src={resolveMediaUrl(activeProduct.image) ?? "/placeholder-product.webp"}
+                src={cardImageUrl(resolveMediaUrl(activeProduct.image) ?? "/placeholder-product.webp")}
                 alt=""
                 fill
                 unoptimized

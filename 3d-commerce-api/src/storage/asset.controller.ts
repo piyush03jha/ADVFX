@@ -321,7 +321,10 @@ export class AssetController {
         return new StreamableFile(stream, { type: contentType });
       }
 
-      const { stream, size } = await this.storage.openReadStream(storageKey);
+      const query = reply.request.query as { size?: string } | undefined;
+      const { stream, size } = query?.size === "card" && contentType === "image/webp"
+        ? await this.storage.openCardImage(storageKey)
+        : await this.storage.openReadStream(storageKey);
       if (size !== undefined) {
         reply.header("Content-Length", String(size));
       }

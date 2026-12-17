@@ -153,3 +153,11 @@ export function resolveMediaUrl(value?: string | null): string | null {
 
   return raw.startsWith("/") ? raw : "/" + raw;
 }
+
+// Only immutable product WebPs on our API support the compact representation.
+// Preserve signed URLs, external images, proxies and full gallery images.
+export function cardImageUrl(value: string): string {
+  return /^https:\/\/api\.voxel3d\.org\/products\/[^/?#]+\/[a-f0-9]{64}\.webp$/.test(value)
+    ? value + "?size=card"
+    : value;
+}

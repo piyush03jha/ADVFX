@@ -35,7 +35,7 @@ export default async function ShopCategoryPage({
       <JsonLd data={{ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: crumbs }} />
       <Navbar />
       <main id="main-content" className="min-h-screen bg-background">
-        <ShopListing searchParams={query} lockedCategory={category.slug} basePath={`/shop/${category.slug}`} />
+        <ShopListing categories={categories} searchParams={query} lockedCategory={category.slug} basePath={`/shop/${category.slug}`} />
       </main>
     </>
   );

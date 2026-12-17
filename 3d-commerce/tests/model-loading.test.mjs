@@ -65,3 +65,12 @@ test("slow 4G, phones and data saver require explicit 3D selection", async () =>
   assert.equal(deferMedia(undefined, true), true);
   assert.equal(deferMedia({ effectiveType: "4g", downlink: 10, rtt: 70 }), false);
 });
+
+test("only published content-addressed API WebPs use card variants", async () => {
+  const { cardImageUrl } = await import("../src/lib/media-url.ts");
+  const url = "https://api.voxel3d.org/products/dragon/" + "a".repeat(64) + ".webp";
+  assert.equal(cardImageUrl(url), url + "?size=card");
+  for (const other of [url + "?signature=x", url.replace("webp", "glb"), url.replace("api.", "cdn."), "/placeholder-product.webp"]) {
+    assert.equal(cardImageUrl(other), other);
+  }
+});
