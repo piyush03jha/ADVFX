@@ -145,10 +145,34 @@ describe('ProductsService', () => {
         },
         product: { findUnique: jest.fn().mockResolvedValue({ material }) },
         productVariantPrice: { upsert: jest.fn(), update: jest.fn() },
+        materialPricingRule: { findFirst: jest.fn().mockResolvedValue({
+          currency: 'INR', pricePerKgMinor: 100000, wastageRateBps: 0,
+          electricityKwhMilli: 0, machineHoursMilli: 0,
+        }) },
+        productCostRule: { findUnique: jest.fn().mockResolvedValue(null) },
+        manufacturingRate: { findUnique: jest.fn().mockResolvedValue(null) },
+        sizeManufacturingRule: { findUnique: jest.fn().mockResolvedValue(null) },
       } as any;
       prisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
       return service.updateVariant('p1', 'v1', input).then(() => tx);
     };
+
+    it.each([null, { isActive: true, amountMinor: 0 }, { isActive: false, amountMinor: 900 }])(
+      'repairs an unpriced size on saving unchanged weight with a configured material (%j)',
+      async price => {
+        const tx = await run({ ...baseVariant, price }, { weightGrams: 100, priceOverride: null }, 'PLA');
+        expect(tx.productVariantPrice.upsert).toHaveBeenCalledWith({
+          where: { variantId: 'v1' },
+          create: expect.objectContaining({ amountMinor: 10000, isActive: true }),
+          update: expect.objectContaining({ amountMinor: 10000, isActive: true }),
+        });
+      },
+    );
+
+    it('does not invent a selling price without a material', async () => {
+      const tx = await run({ ...baseVariant, price: null }, { weightGrams: 345 }, null);
+      expect(tx.productVariantPrice.upsert).not.toHaveBeenCalled();
+    });
 
     it('stores a manual price in minor units and flags it as an override', async () => {
       const tx = await run({ ...baseVariant, price: { priceOverrideMinor: null } }, { priceOverride: 1234.5 }, 'Resin');

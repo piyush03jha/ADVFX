@@ -133,13 +133,18 @@ export default function AdminProducts(){
   async function updateVariants(productId:string,items:Array<{variantId:string;payload:Record<string,unknown>}>){
     setSaving(true);setMessage("");
     try{
-      // Save every size, then reload once so all three calculated prices appear together.
+      const missing: string[] = [];
       for(const item of items){
         const r=await fetch("/api/products/"+productId+"/variants/"+item.variantId,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(item.payload)});
         const d=await r.json().catch(()=>null);
         if(!r.ok)throw new Error(d?.message||"Unable to update sizes.");
+        if (d?.isActive && (!d.price?.isActive || !(d.price.amountMinor > 0))) {
+          missing.push(d.name || "Unnamed size");
+        }
       }
-      setMessage("All sizes saved. Selling prices recalculated from weights.");
+      setMessage(missing.length
+        ? "Sizes saved. No selling price for " + missing.join(", ") + ". Check material, weight and pricing rules or set an override."
+        : "Sizes and selling prices saved.");
       await load();
     }catch(e){setMessage(e instanceof Error?e.message:"Unable to update sizes.");await load()}finally{setSaving(false)}
   }

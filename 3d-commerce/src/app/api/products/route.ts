@@ -7,18 +7,17 @@ import { revalidateProductCatalog } from "@/lib/revalidate-catalog";
 export async function GET(request: Request) {
   const search = new URL(request.url).searchParams.get("view") === "search";
   try {
-    // Public storefront catalog responses can be cached briefly to support
-    // homepage/product rendering without making the backend a per-request bottleneck.
+    // Only the search index is price-free.
     const response = await backendFetch(getBackendApiUrl(search ? "products?view=search" : "products"), {
-      next: { revalidate: 60, tags: ["catalog-products"] },
+      ...(search ? { next: { revalidate: 60, tags: ["catalog-products"] } } : { cache: "no-store" as const }),
       headers: { Accept: "application/json" },
     });
     const data = await response.json().catch(() => null);
     return NextResponse.json(data ?? { error: "Unable to load products." }, {
       status: response.status,
-      headers: response.ok
+      headers: search && response.ok
         ? { "Cache-Control": "public, max-age=0, s-maxage=15, stale-while-revalidate=30" }
-        : undefined,
+        : { "Cache-Control": "private, no-store" },
     });
   } catch {
     return NextResponse.json(

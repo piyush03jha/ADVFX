@@ -241,7 +241,7 @@ type BackendWishlistResponse = {
 
 function mapBackendProduct(product: BackendWishlistProduct): WishlistProduct {
   const variantPrices = (product.hasSizes === false ? [] : product.variants ?? [])
-    .filter((variant) => variant.isActive && variant.price?.isActive)
+    .filter((variant) => variant.isActive && variant.price?.isActive && variant.price.amountMinor > 0)
     .map((variant) => ({
       amountMinor: variant.price!.amountMinor,
       compareAtMinor: variant.price!.compareAtMinor ?? undefined,

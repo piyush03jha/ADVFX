@@ -241,9 +241,18 @@ export class ProductsService {
           updated.size !== variant.size ||
           updated.weightGrams !== variant.weightGrams;
 
-        if (clearing && !material) {
-          await tx.productVariantPrice.update({ where: { variantId }, data: { priceOverrideMinor: null, isActive: false } });
-        } else if (material && (clearing || (changed && !hadOverride))) {
+        // A repeat save must repair missing or inactive automatic prices even
+        // when the weight did not change. Preserve all manual overrides.
+        const repair = updated.isActive && (!variant.price?.isActive || !(variant.price.amountMinor > 0));
+        const recalculate = clearing || (!hadOverride && (changed || repair));
+        const missingWeight = recalculate && material && !updated.weightGrams &&
+          await requiresWeightForPricing(tx, { material, size: updated.size, variantName: updated.name });
+
+        if (recalculate && (!material || missingWeight)) {
+          if (variant.price && (clearing || missingWeight)) {
+            await tx.productVariantPrice.update({ where: { variantId }, data: { priceOverrideMinor: null, isActive: false } });
+          }
+        } else if (material && recalculate) {
           const calculated = await calculateManufacturingPrice(tx, {
             productId,
             material,
@@ -251,16 +260,18 @@ export class ProductsService {
             variantName: updated.name,
             weightGrams: updated.weightGrams,
           });
-          await tx.productVariantPrice.update({
+          const priceData = {
+            currency: calculated.currency,
+            amountMinor: calculated.amountMinor,
+            compareAtMinor: null,
+            costBreakdown: calculated.costBreakdown,
+            priceOverrideMinor: null,
+            isActive: true,
+          };
+          await tx.productVariantPrice.upsert({
             where: { variantId },
-            data: {
-              currency: calculated.currency,
-              amountMinor: calculated.amountMinor,
-              compareAtMinor: null,
-              costBreakdown: calculated.costBreakdown,
-              priceOverrideMinor: null,
-              isActive: true,
-            },
+            create: { variantId, ...priceData },
+            update: priceData,
           });
         }
       }
@@ -555,7 +566,7 @@ export class ProductsService {
         .map((row) => {
           const variantPrices = sizeVariantsOf(row, row.variants)
             .map((variant) => variant.price)
-            .filter((price): price is NonNullable<typeof price> => Boolean(price?.isActive));
+            .filter((price): price is NonNullable<typeof price> => Boolean(price?.isActive && price.amountMinor > 0));
           const pool = variantPrices.length ? variantPrices : row.prices;
           const inrPool = pool.filter((price) => price.currency === 'INR');
           const cheapest = (inrPool.length ? inrPool : pool).reduce<number | null>(
@@ -1244,7 +1255,7 @@ export class ProductsService {
     const amountMinor = dto.amountMinor;
     const compareAtMinor = dto.compareAtMinor;
 
-    if (compareAtMinor !== undefined && compareAtMinor < amountMinor) {
+    if (compareAtMinor != null && compareAtMinor < amountMinor) {
       throw new ConflictException('compareAtMinor cannot be lower than amountMinor');
     }
 
@@ -1550,7 +1561,7 @@ export class ProductsService {
         (variant) =>
           variant.price?.isActive &&
           Number.isFinite(variant.price.amountMinor) &&
-          variant.price.amountMinor >= 0 &&
+          variant.price.amountMinor > 0 &&
           variant.price.currency === 'INR',
       )
       .map((variant) => ({

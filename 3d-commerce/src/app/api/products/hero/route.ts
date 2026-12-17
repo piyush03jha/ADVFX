@@ -5,7 +5,7 @@ import { getBackendApiUrl, backendFetch } from "@/lib/backend-api";
 export async function GET() {
   try {
     const response = await backendFetch(getBackendApiUrl("products/hero"), {
-      next: { revalidate: 60, tags: ["catalog-products"] },
+      cache: "no-store",
     });
     const data = await response.json().catch(() => null);
 
@@ -13,11 +13,7 @@ export async function GET() {
       data ?? { error: "Unable to load hero products." },
       {
         status: response.status,
-        // Let Cloudflare/browsers reuse the hero list instead of hitting the
-        // API on every page view; it refreshes within a minute of changes.
-        headers: response.ok
-          ? { "Cache-Control": "public, max-age=0, s-maxage=15, stale-while-revalidate=30" }
-          : undefined,
+        headers: { "Cache-Control": "private, no-store" },
       },
     );
   } catch {

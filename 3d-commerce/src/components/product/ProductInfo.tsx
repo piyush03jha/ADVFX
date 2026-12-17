@@ -120,10 +120,10 @@ export function ProductInfo({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="text-2xl font-bold tracking-tight text-foreground">
-            ₹{priceIncludingGst(selectedPrice, product.gstRateBps).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+            {selectedPrice > 0 ? "₹" + priceIncludingGst(selectedPrice, product.gstRateBps).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "Price on request"}
           </div>
 
-          {selectedOldPrice !== undefined && selectedOldPrice > selectedPrice ? (
+          {selectedPrice > 0 && selectedOldPrice !== undefined && selectedOldPrice > selectedPrice ? (
             <span className="text-sm text-muted line-through">
               ₹{priceIncludingGst(selectedOldPrice, product.gstRateBps).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
             </span>
@@ -142,7 +142,7 @@ export function ProductInfo({
         />
       </div>
 
-      <p className="mt-1 text-xs text-muted">Includes applicable GST. Base price ₹{selectedPrice.toLocaleString("en-IN")}; delivery calculated at checkout.</p>
+      {selectedPrice > 0 && <p className="mt-1 text-xs text-muted">Includes applicable GST. Base price ₹{selectedPrice.toLocaleString("en-IN")}; delivery calculated at checkout.</p>}
 
       {/* ==================================================
           DESCRIPTION

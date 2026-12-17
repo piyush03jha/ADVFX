@@ -160,7 +160,7 @@ function mapVariant(variant: CatalogVariant, saleCampaign?: CatalogProduct["sale
   if (!variant.isActive) return null;
 
   const price = variant.price?.isActive ? variant.price : null;
-  if (!price) return null;
+  if (!price || !(price.amountMinor > 0)) return null;
 
   const saleActive = saleCampaign?.active === true;
   const saleListMinor = saleActive
@@ -189,34 +189,11 @@ function activePrice(product: CatalogProduct): CatalogPrice | undefined {
   const now = Date.now();
   const prices = product.prices ?? [];
 
-  const isCurrentlyActive = (
-    price: CatalogPrice & { startsAt?: string | null; endsAt?: string | null },
-  ) =>
-    price.isActive &&
-    (!price.startsAt || new Date(price.startsAt).getTime() <= now) &&
-    (!price.endsAt || new Date(price.endsAt).getTime() > now);
-
-  return (
-    prices.find(
-      (price) =>
-        price.currency === "INR" &&
-        isCurrentlyActive(
-          price as CatalogPrice & {
-            startsAt?: string | null;
-            endsAt?: string | null;
-          },
-        ),
-    ) ??
-    prices.find(
-      (price) =>
-        price.currency === "INR" &&
-        price.isActive,
-    ) ??
-    prices.find(
-      (price) => price.isActive,
-    ) ??
-    prices[0]
-  );
+  const current = prices.filter(price =>
+    price.isActive && price.amountMinor > 0 &&
+    (!price.startsAt || Date.parse(price.startsAt) <= now) &&
+    (!price.endsAt || Date.parse(price.endsAt) > now));
+  return current.find(price => price.currency === "INR") ?? current[0];
 }
 
 const PRODUCTION_ASSET_BASE_URL = "https://api.voxel3d.org";
@@ -310,7 +287,7 @@ export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
     .filter((variant) => variant.isActive)
     .map((variant) => {
       const variantPrice = variant.price;
-      if (!variantPrice?.isActive) return null;
+      if (!variantPrice?.isActive || !(variantPrice.amountMinor > 0)) return null;
 
       return {
         amountMinor: saleActive
