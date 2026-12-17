@@ -127,7 +127,7 @@ export function ShopProductCard({ product, priority = false }: ShopProductCardPr
             fill
             sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
             priority={priority}
-            loading={priority ? undefined : "eager"}
+            loading={priority ? undefined : "lazy"}
             unoptimized={!optimizable}
             onError={() => {
               // A product can have a stale/broken primary media URL while another

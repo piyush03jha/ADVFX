@@ -22,7 +22,7 @@ test("choosing a product starts its photos and 3D file immediately", () => {
   const helper = read("../src/lib/image-prefetch.ts");
   assert.match(helper, /export function prefetchProductMedia/);
   assert.match(helper, /loadModelBuffer\(model\)/);
-  assert.match(helper, /saveData/, "skipped on data-saver connections");
+  assert.match(helper, /if .manualMediaOnly/, "skipped on data-saver connections");
 
   for (const file of ["shop/ShopProductCard", "home/ProductCard", "product/RelatedProducts"]) {
     const source = read(`../src/components/${file}.tsx`);
@@ -38,9 +38,9 @@ test("choosing a product starts its photos and 3D file immediately", () => {
   assert.doesNotMatch(gallery, /prefetchProductMedia\(product\)/, "direct product visits do not start GLB on mount");
 });
 
-test("below-fold homepage images load lazily without delaying shop images", () => {
+test("below-fold homepage and shop images load lazily", () => {
   for (const file of ["home/ProductCard", "home/shop-catogery"]) assert.match(read(`../src/components/${file}.tsx`), /loading="lazy"/);
-  assert.match(read("../src/components/shop/ShopProductCard.tsx"), /loading=\{priority \? undefined : "eager"\}/);
+  assert.match(read("../src/components/shop/ShopProductCard.tsx"), /loading=\{priority \? undefined : "lazy"\}/);
 });
 
 test("hero loads the visible model and rotation fetches the next candidate on demand", () => {
@@ -55,4 +55,13 @@ test("admin product photos retry instead of staying broken after an upload", () 
   assert.match(card, /function AdminThumb/);
   assert.match(card, /<AdminThumb src=\{resolveMediaUrl\(m\.url\)/);
   assert.match(card, /"retry=" \+ attempt/);
+});
+
+test("slow 4G, phones and data saver require explicit 3D selection", async () => {
+  const { deferMedia } = await import("../src/lib/media-budget.ts");
+  for (const hints of [{ downlink: 1.6, effectiveType: "4g" }, { rtt: 350 }, { saveData: true }, { effectiveType: "3g" }]) {
+    assert.equal(deferMedia(hints), true);
+  }
+  assert.equal(deferMedia(undefined, true), true);
+  assert.equal(deferMedia({ effectiveType: "4g", downlink: 10, rtt: 70 }), false);
 });

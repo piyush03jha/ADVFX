@@ -1555,7 +1555,8 @@ export class ProductsService {
         orderBy: { createdAt: 'desc' },
       },
       media: {
-        where: { type: 'MODEL_PREVIEW' },
+        where: { type: { in: ['MODEL_PREVIEW', 'IMAGE'] } },
+        select: { type: true, url: true, isPrimary: true },
         orderBy: { sortOrder: 'asc' },
       },
       // GLBs that exist only as product files (no MODEL_PREVIEW media row).
@@ -1605,7 +1606,8 @@ export class ProductsService {
       activePrice?.currency ??
       'INR';
 
-    const models = product.media.filter((media) => media.url.trim());
+    const images = product.media.filter((media) => media.type === 'IMAGE' && media.url.trim());
+    const models = product.media.filter((media) => media.type === 'MODEL_PREVIEW' && media.url.trim());
     const model =
       models.find((media) => media.isPrimary)?.url ??
       models[0]?.url ??
@@ -1619,6 +1621,7 @@ export class ProductsService {
       description: product.description ?? '',
       price: priceMinor != null ? priceMinor / 100 : 0,
       currency,
+      image: (images.find((item) => item.isPrimary) ?? images[0])?.url ?? null,
       model,
       category: product.category?.name ?? '',
       ordersEnabled: product.ordersEnabled && product.category?.ordersEnabled !== false && product.category?.parent?.ordersEnabled !== false,

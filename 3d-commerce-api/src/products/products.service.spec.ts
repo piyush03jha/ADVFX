@@ -216,6 +216,16 @@ describe('ProductsService', () => {
       expect(query.where.OR).toHaveLength(2);
     });
 
+    it('keeps the primary poster separate from the featured model', async () => {
+      prisma.siteSetting.findUnique.mockResolvedValue(null);
+      prisma.product.findMany.mockResolvedValue([heroRow({ media: [
+        { type: 'IMAGE', url: 'other.webp' },
+        { type: 'IMAGE', url: 'poster.webp', isPrimary: true },
+        { type: 'MODEL_PREVIEW', url: 'model.glb' },
+      ] })]);
+      expect(await service.findHeroProducts()).toMatchObject([{ image: 'poster.webp', model: 'model.glb' }]);
+    });
+
     it('drops featured products that have no model at all', async () => {
       prisma.siteSetting.findUnique.mockResolvedValue(null);
       prisma.product.findMany.mockResolvedValue([heroRow({})]);
