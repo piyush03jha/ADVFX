@@ -15,6 +15,22 @@ const FIRST_REQUEST_BYTES = 12 * 1024 * 1024;
 const CHUNK_SIZE = 8 * 1024 * 1024;
 const MAX_RETRIES = 5;
 const MAX_GLB_BYTES = 300 * 1024 * 1024;
+
+function maxGlbBytesForDevice(): number {
+  if (typeof navigator === "undefined") return MAX_GLB_BYTES;
+  const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const connection = (navigator as Navigator & {
+    connection?: { effectiveType?: string; saveData?: boolean };
+  }).connection;
+
+  // Avoid allocating a very large contiguous ArrayBuffer on low-memory phones.
+  if (connection?.saveData || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "")) {
+    return 100 * 1024 * 1024;
+  }
+  if (deviceMemory !== undefined && deviceMemory <= 4) return 100 * 1024 * 1024;
+  if (deviceMemory !== undefined && deviceMemory <= 8) return 180 * 1024 * 1024;
+  return MAX_GLB_BYTES;
+}
 const CACHE_NAME = "voxel3d-glb-v3";
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -105,13 +121,62 @@ function validateGlbHeader(buffer: ArrayBuffer): number {
   if (magic !== "glTF" || version !== 2) {
     throw new Error("The downloaded file is not a GLB 2.0 model");
   }
-  if (length < 12 || length > MAX_GLB_BYTES) {
+  if (length < 12 || length > maxGlbBytesForDevice()) {
     throw new Error("GLB declares an invalid file size");
   }
   return length;
 }
 
-async function fetchRange(url: string, start: number, end: number, signal: AbortSignal): Promise<ArrayBuffer> {
+/**
+ * Reads a response body chunk by chunk so the caller sees bytes arrive. A plain
+ * `response.arrayBuffer()` reports nothing until the whole body is in, which made
+ * the progress bar jump from 0 straight to 100.
+ */
+async function readBody(response: Response, onBytes: (count: number) => void, signal: AbortSignal): Promise<ArrayBuffer> {
+  const body = response.body;
+  if (!body) {
+    const whole = await response.arrayBuffer();
+    onBytes(whole.byteLength);
+    return whole;
+  }
+
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      if (signal.aborted) throw abortError();
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+      if (size > maxGlbBytesForDevice()) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("Model exceeds this device's safe loading budget");
+      }
+      onBytes(value.byteLength);
+    }
+  } catch (error) {
+    if (signal.aborted) throw abortError();
+    throw error;
+  }
+
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer as ArrayBuffer;
+}
+
+async function fetchRange(
+  url: string,
+  start: number,
+  end: number,
+  signal: AbortSignal,
+  onBytes: (count: number) => void,
+): Promise<ArrayBuffer> {
   const response = await fetchWithRetry(
     url,
     { headers: { Range: `bytes=${start}-${end}`, Accept: "model/gltf-binary,application/octet-stream" } },
@@ -119,7 +184,7 @@ async function fetchRange(url: string, start: number, end: number, signal: Abort
   );
 
   if (response.status !== 206) {
-    if (start === 0 && response.status === 200) return response.arrayBuffer();
+    if (start === 0 && response.status === 200) return readBody(response, onBytes, signal);
     throw new Error("Asset CDN did not return a byte range");
   }
 
@@ -128,7 +193,7 @@ async function fetchRange(url: string, start: number, end: number, signal: Abort
   if (!match || Number(match[1]) !== start) {
     throw new Error("Asset CDN returned an invalid byte range");
   }
-  return response.arrayBuffer();
+  return readBody(response, onBytes, signal);
 }
 
 async function readCachedModel(url: string): Promise<string | null> {
@@ -187,7 +252,8 @@ async function downloadModel(url: string, emit: (percent: number) => void, signa
     url,
     {
       headers: {
-        Range: `bytes=0-${FIRST_REQUEST_BYTES - 1}`,
+        // Lightweight files use a full GET to populate the CDN's full-object cache.
+        ...(/-preview\.glb(?:[?#]|$)/i.test(url) ? {} : { Range: `bytes=0-${FIRST_REQUEST_BYTES - 1}` }),
         Accept: "model/gltf-binary,application/octet-stream",
       },
     },
@@ -198,10 +264,27 @@ async function downloadModel(url: string, emit: (percent: number) => void, signa
     throw new Error(`Asset CDN did not return a usable model response (${firstResponse.status})`);
   }
 
-  const firstChunk = await firstResponse.arrayBuffer();
-  const total = validateGlbHeader(firstChunk);
   const contentRange = firstResponse.headers.get("Content-Range") ?? "";
   const rangeMatch = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange);
+
+  // Progress is counted in real bytes as they stream in. The size is known up front
+  // from the headers; it is only trusted for display, the GLB header check below
+  // still decides whether the file is valid.
+  let loaded = 0;
+  const expectedTotal =
+    Number(rangeMatch?.[3]) || Number(firstResponse.headers.get("Content-Length")) || 0;
+  const report = (count: number) => {
+    loaded += count;
+    // Hold at 99 until the file is validated and stored, so 100 means "ready".
+    if (expectedTotal > 0) emit(Math.min(99, Math.floor((loaded / expectedTotal) * 100)));
+  };
+
+  if (expectedTotal > maxGlbBytesForDevice()) {
+    await firstResponse.body?.cancel().catch(() => undefined);
+    throw new Error("Model exceeds this device's safe loading budget");
+  }
+  const firstChunk = await readBody(firstResponse, report, signal);
+  const total = validateGlbHeader(firstChunk);
 
   if (firstResponse.status === 206) {
     if (
@@ -220,7 +303,6 @@ async function downloadModel(url: string, emit: (percent: number) => void, signa
 
   if (firstChunk.byteLength === total) {
     buffer = firstChunk;
-    emit(100);
   } else {
     let output: Uint8Array;
     try {
@@ -230,9 +312,6 @@ async function downloadModel(url: string, emit: (percent: number) => void, signa
     }
     output.set(new Uint8Array(firstChunk), 0);
 
-    let completed = firstChunk.byteLength;
-    emit(Math.round((completed / total) * 100));
-
     const ranges: Array<{ start: number; end: number }> = [];
     for (let start = firstChunk.byteLength; start < total; start += CHUNK_SIZE) {
       ranges.push({ start, end: Math.min(total - 1, start + CHUNK_SIZE - 1) });
@@ -241,13 +320,15 @@ async function downloadModel(url: string, emit: (percent: number) => void, signa
     const connection = (navigator as Navigator & {
       connection?: { effectiveType?: string; saveData?: boolean };
     }).connection;
+    const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     const constrained = Boolean(
       connection?.saveData ||
         connection?.effectiveType === "slow-2g" ||
         connection?.effectiveType === "2g" ||
-        connection?.effectiveType === "3g",
+        connection?.effectiveType === "3g" ||
+        (deviceMemory !== undefined && deviceMemory <= 4),
     );
-    const workers = Math.min(constrained ? 2 : 5, ranges.length);
+    const workers = Math.min(constrained ? 1 : 4, ranges.length);
 
     const inner = new AbortController();
     const onOuterAbort = () => inner.abort();
@@ -263,15 +344,13 @@ async function downloadModel(url: string, emit: (percent: number) => void, signa
 
               const range = ranges[next];
               next += 1;
-              const chunk = await fetchRange(url, range.start, range.end, inner.signal);
+              const chunk = await fetchRange(url, range.start, range.end, inner.signal, report);
 
               if (chunk.byteLength !== range.end - range.start + 1) {
                 throw new Error("Asset CDN returned an incomplete byte range");
               }
 
               output.set(new Uint8Array(chunk), range.start);
-              completed += chunk.byteLength;
-              emit(Math.min(100, Math.round((completed / total) * 100)));
             }
           } catch (error) {
             inner.abort();
@@ -313,6 +392,8 @@ function startDownload(url: string): Entry {
   };
 
   const emit = (percent: number) => {
+    // Progress only ever moves forward, even when parallel ranges finish out of order.
+    if (percent < entry.lastProgress) return;
     entry.lastProgress = percent;
     entry.listeners.forEach((listener) => listener(percent));
   };

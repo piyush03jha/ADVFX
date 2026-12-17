@@ -37,11 +37,16 @@ export type BackendOrder = {
   payment: {
     status: string;
     provider: string;
+    method?: string | null;
+    methodDetail?: string | null;
+    updatedAt?: string;
   } | null;
   shipment: {
     status: string;
     trackingNumber: string | null;
     trackingUrl: string | null;
+    shippedAt?: string | null;
+    deliveredAt?: string | null;
   } | null;
 };
 

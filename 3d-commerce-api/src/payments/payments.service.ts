@@ -12,7 +12,9 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { queueWhatsAppOrder } from '../notifications/whatsapp-order';
 import { RazorpayService } from './razorpay.service';
+import { isPaymentWindowOpen } from '../orders/payment-window';
 
 type PayableOrder = Prisma.OrderGetPayload<{ include: { payment: true } }> & {
   payment: NonNullable<Prisma.OrderGetPayload<{ include: { payment: true } }>['payment']>;
@@ -35,58 +37,170 @@ export class PaymentsService {
   ) {}
 
   async createRazorpayOrder(userId: string, orderId: string) {
-    const order = await this.getPayableOrder(userId, orderId);
-
-    if (
-      order.payment.providerOrderId &&
-      order.payment.status !== PaymentStatus.FAILED
-    ) {
-      return this.formatRazorpayOrder(order);
-    }
-
-    const providerOrder = await this.razorpay.createOrder({
-      amountMinor: order.payment.amountMinor,
-      currency: order.payment.currency,
-      receipt: order.orderNumber,
-    });
-
-    if (
-      providerOrder.amount !== order.totalMinor ||
-      providerOrder.currency !== order.currency
-    ) {
-      throw new ConflictException('Razorpay order total mismatch');
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      await tx.paymentAttempt.create({
-        data: {
-          paymentId: order.payment.id,
-          providerOrderId: providerOrder.id,
-          amountMinor: providerOrder.amount,
-          currency: providerOrder.currency,
-          status: PaymentStatus.PENDING,
-        },
+    // Claim the payment row in a short transaction. The external Razorpay call
+    // happens only after this transaction commits, so provider latency does not
+    // hold a PostgreSQL connection or row lock.
+    const prepared = await this.prisma.$transaction(async (tx) => {
+      const owned = await tx.order.findFirst({
+        where: { id: orderId, userId },
+        select: { id: true, payment: { select: { id: true } } },
       });
+      if (!owned) throw new NotFoundException('Order not found');
+      if (!owned.payment) throw new ConflictException('Razorpay payment is not configured');
 
-      await tx.payment.update({
-        where: { id: order.payment.id },
+      const order = await tx.order.findFirst({
+        where: { id: orderId, userId },
+        include: { payment: true },
+      });
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.status !== OrderStatus.PENDING_PAYMENT) {
+        throw new ConflictException('Order is no longer awaiting payment');
+      }
+      if (!order.payment || order.payment.provider !== 'RAZORPAY') {
+        throw new ConflictException('Razorpay payment is not configured');
+      }
+
+      if (!isPaymentWindowOpen(order.createdAt)) {
+        throw new ConflictException(
+          'This payment session has expired. Please create a new order from your cart.',
+        );
+      }
+
+      if (
+        order.payment.providerOrderId &&
+        order.payment.status !== PaymentStatus.FAILED &&
+        order.payment.status !== PaymentStatus.CREATING
+      ) {
+        return {
+          kind: 'EXISTING' as const,
+          response: this.formatRazorpayOrder({ ...order, payment: order.payment }),
+        };
+      }
+
+      if (order.payment.status === PaymentStatus.CREATING) {
+        throw new ConflictException('Payment order creation is already in progress. Please retry shortly.');
+      }
+
+      const claimed = await tx.payment.updateMany({
+        where: {
+          id: order.payment.id,
+          status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] },
+        },
         data: {
-          providerOrderId: providerOrder.id,
-          status: PaymentStatus.PENDING,
+          status: PaymentStatus.CREATING,
+          providerOrderId: null,
           providerPaymentId: null,
           paidAt: null,
         },
       });
-    });
+      if (claimed.count !== 1) {
+        throw new ConflictException('Payment state changed. Please refresh and try again.');
+      }
 
-    return {
-      keyId: this.razorpay.getPublicKeyId(),
-      razorpayOrderId: providerOrder.id,
-      amount: providerOrder.amount,
-      currency: providerOrder.currency,
-      orderId: order.id,
-      orderNumber: order.orderNumber,
-    };
+      return {
+        kind: 'CREATE' as const,
+        paymentId: order.payment.id,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        totalMinor: order.totalMinor,
+        currency: order.currency,
+        amountMinor: order.payment.amountMinor,
+        paymentCurrency: order.payment.currency,
+      };
+    }, { timeout: 5_000, maxWait: 5_000 });
+
+    if (prepared.kind === 'EXISTING') return prepared.response;
+
+    let providerOrder: Awaited<ReturnType<RazorpayService['createOrder']>>;
+    try {
+      providerOrder = await this.razorpay.createOrder({
+        amountMinor: prepared.amountMinor,
+        currency: prepared.paymentCurrency,
+        receipt: prepared.orderNumber,
+      });
+    } catch (error) {
+      await this.prisma.payment.updateMany({
+        where: { id: prepared.paymentId, status: PaymentStatus.CREATING },
+        data: { status: PaymentStatus.PENDING },
+      }).catch(() => undefined);
+      throw error;
+    }
+
+    if (
+      providerOrder.amount !== prepared.totalMinor ||
+      providerOrder.currency !== prepared.currency
+    ) {
+      await this.prisma.payment.updateMany({
+        where: { id: prepared.paymentId, status: PaymentStatus.CREATING },
+        data: { status: PaymentStatus.FAILED },
+      });
+      throw new ConflictException('Razorpay order total mismatch');
+    }
+
+    try {
+      const saved = await this.prisma.$transaction(async (tx) => {
+        const order = await tx.order.findFirst({
+          where: { id: prepared.orderId, userId },
+          include: { payment: true },
+        });
+        if (
+          !order ||
+          order.status !== OrderStatus.PENDING_PAYMENT ||
+          !order.payment ||
+          order.payment.id !== prepared.paymentId ||
+          order.payment.status !== PaymentStatus.CREATING
+        ) {
+          return null;
+        }
+
+        await tx.paymentAttempt.create({
+          data: {
+            paymentId: prepared.paymentId,
+            providerOrderId: providerOrder.id,
+            amountMinor: providerOrder.amount,
+            currency: providerOrder.currency,
+            status: PaymentStatus.PENDING,
+          },
+        });
+
+        const updated = await tx.payment.updateMany({
+          where: { id: prepared.paymentId, status: PaymentStatus.CREATING },
+          data: {
+            providerOrderId: providerOrder.id,
+            status: PaymentStatus.PENDING,
+            providerPaymentId: null,
+            paidAt: null,
+          },
+        });
+        if (updated.count !== 1) {
+          throw new ConflictException('Payment state changed while preparing Razorpay order');
+        }
+
+        return {
+          keyId: this.razorpay.getPublicKeyId(),
+          razorpayOrderId: providerOrder.id,
+          amount: providerOrder.amount,
+          currency: providerOrder.currency,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+        };
+      }, { timeout: 5_000, maxWait: 5_000 });
+
+      if (!saved) {
+        await this.prisma.payment.updateMany({
+          where: { id: prepared.paymentId, status: PaymentStatus.CREATING },
+          data: { status: PaymentStatus.FAILED },
+        });
+        throw new ConflictException('Order changed while preparing payment. Please retry checkout.');
+      }
+      return saved;
+    } catch (error) {
+      await this.prisma.payment.updateMany({
+        where: { id: prepared.paymentId, status: PaymentStatus.CREATING },
+        data: { status: PaymentStatus.FAILED },
+      }).catch(() => undefined);
+      throw error;
+    }
   }
 
   async cancelRazorpayPayment(userId: string, orderId: string) {
@@ -130,35 +244,59 @@ export class PaymentsService {
           captured.currency,
         );
 
-        if (result.kind === "CAPTURED" && result.orderStatus === OrderStatus.CONFIRMED) {
-          return {
-            orderId: order.id,
-            status: OrderStatus.CONFIRMED,
-            refunded: false,
-            released: false,
-          };
+        if (
+          (result.kind === "CAPTURED" || result.kind === "ALREADY_CAPTURED") &&
+          result.orderStatus === OrderStatus.CONFIRMED
+        ) {
+          return { orderId: order.id, status: OrderStatus.CONFIRMED, refunded: false, released: false };
+        }
+
+        // Never refund a payment just because reconciliation returned a non-CAPTURED
+        // result. Refund only an explicitly classified late/duplicate capture, and
+        // atomically claim the attempt so webhook/cancel/verify cannot double-refund.
+        if (result.kind !== "REFUND_REQUIRED") {
+          return { orderId: order.id, status: order.status, refunded: false, released: false, reconciliationPending: true };
+        }
+
+        const claimed = await this.prisma.paymentAttempt.updateMany({
+          where: {
+            providerOrderId: order.payment.providerOrderId,
+            status: { in: [PaymentStatus.PENDING, PaymentStatus.AUTHORIZED, PaymentStatus.CAPTURED, PaymentStatus.FAILED] },
+          },
+          data: { refundProviderPaymentId: captured.id, status: PaymentStatus.REFUND_PENDING },
+        });
+        if (claimed.count !== 1) {
+          return { orderId: order.id, status: order.status, refunded: false, released: false, reconciliationPending: true };
         }
 
         try {
           await this.razorpay.refundPayment(captured.id, order.payment.amountMinor);
-          await this.prisma.payment.update({
-            where: { orderId: order.id },
+          await this.prisma.paymentAttempt.updateMany({
+            where: { providerOrderId: order.payment.providerOrderId, status: PaymentStatus.REFUND_PENDING },
             data: { status: PaymentStatus.REFUNDED },
           });
+          if (!result.duplicatePayment) {
+            await this.prisma.payment.update({ where: { orderId: order.id }, data: { status: PaymentStatus.REFUNDED } });
+          }
         } catch (error) {
-          console.error("Razorpay refund failed during cancellation", {
-            orderId: order.id,
-            providerPaymentId: captured.id,
-            error,
-          });
-          throw error;
+          console.error("Razorpay refund failed during cancellation; attempt remains REFUND_PENDING", { orderId: order.id, providerPaymentId: captured.id, error });
+          return { orderId: order.id, status: order.status, refunded: false, released: false, reconciliationPending: true };
         }
-        return {
-          orderId: order.id,
-          status: OrderStatus.REFUNDED,
-          refunded: true,
-          released: false,
-        };
+
+        let finalStatus: OrderStatus = result.orderStatus;
+        if (!result.duplicatePayment) {
+          const finalOrder = await this.prisma.$transaction(async (tx) => {
+            await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${order.id} FOR UPDATE`);
+            const current = await tx.order.findUnique({ where: { id: order.id }, select: { status: true, promotionId: true } });
+            if (current?.status !== OrderStatus.PENDING_PAYMENT) return current;
+            if (current.promotionId) {
+              await tx.$executeRaw(Prisma.sql`UPDATE "Promotion" SET "usageCount" = GREATEST("usageCount" - 1, 0), "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ${current.promotionId} AND "usageCount" > 0`);
+            }
+            return tx.order.update({ where: { id: order.id }, data: { status: OrderStatus.CANCELLED }, select: { status: true, promotionId: true } });
+          });
+          finalStatus = finalOrder?.status ?? finalStatus;
+        }
+        return { orderId: order.id, status: finalStatus, refunded: true, released: false };
       }
 
       const hasAuthorized = providerPayments.some(
@@ -188,7 +326,6 @@ export class PaymentsService {
         return current;
       }
 
-      await this.releaseReservationsInTransaction(tx, current.id);
       if (current.promotionId) {
         const count = await tx.$executeRaw(
           Prisma.sql`UPDATE "Promotion" SET "usageCount" = GREATEST("usageCount" - 1, 0), "updatedAt" = CURRENT_TIMESTAMP WHERE "id" = ${current.promotionId} AND "usageCount" > 0`,
@@ -212,7 +349,7 @@ export class PaymentsService {
 
       return tx.order.findUniqueOrThrow({
         where: { id: current.id },
-        include: { payment: true, shipment: true, inventoryReservations: true },
+        include: { payment: true, shipment: true },
       });
     });
 
@@ -233,6 +370,13 @@ export class PaymentsService {
       const payment = await tx.payment.findUniqueOrThrow({
         where: { id: order.payment.id },
       });
+
+      if (payment.status === PaymentStatus.CREATING) {
+        throw new ConflictException('A payment order is already being prepared. Please retry shortly.');
+      }
+      if (payment.status !== PaymentStatus.PENDING && payment.status !== PaymentStatus.FAILED) {
+        throw new ConflictException('This payment cannot be retried in its current state.');
+      }
 
       if (payment.status === PaymentStatus.PENDING && payment.providerOrderId) {
         throw new ConflictException(
@@ -357,6 +501,8 @@ export class PaymentsService {
       );
     }
 
+    await this.recordPaymentMethod(providerPayment);
+
     const result = await this.applyCapturedPayment(
       order.id,
       input.razorpayPaymentId,
@@ -366,25 +512,30 @@ export class PaymentsService {
     );
 
     if (result.kind === "REFUND_REQUIRED") {
-      try {
-        await this.razorpay.refundPayment(
-          result.providerPaymentId,
-          attempt.amountMinor,
-        );
-        await this.prisma.payment.update({
-          where: { orderId: order.id },
-          data: { status: PaymentStatus.REFUNDED },
-        });
-      } catch (error) {
-        console.error("Razorpay refund failed after payment verification", {
-          orderId: order.id,
-          providerPaymentId: result.providerPaymentId,
-          error,
-        });
-        throw error;
+      const claimed = await this.prisma.paymentAttempt.updateMany({
+        where: {
+          providerOrderId: input.razorpayOrderId,
+          status: { in: [PaymentStatus.PENDING, PaymentStatus.AUTHORIZED, PaymentStatus.CAPTURED, PaymentStatus.FAILED] },
+        },
+        data: { refundProviderPaymentId: result.providerPaymentId, status: PaymentStatus.REFUND_PENDING },
+      });
+      if (claimed.count === 1) {
+        try {
+          await this.razorpay.refundPayment(result.providerPaymentId, attempt.amountMinor);
+          await this.prisma.paymentAttempt.updateMany({
+            where: { providerOrderId: input.razorpayOrderId, status: PaymentStatus.REFUND_PENDING },
+            data: { status: PaymentStatus.REFUNDED },
+          });
+          if (!result.duplicatePayment) {
+            await this.prisma.payment.update({ where: { orderId: order.id }, data: { status: PaymentStatus.REFUNDED } });
+          }
+        } catch (error) {
+          // Leave the attempt claimed as REFUND_PENDING after ambiguous provider errors.
+          console.error("Razorpay refund failed after payment verification; reconciliation required", { orderId: order.id, providerPaymentId: result.providerPaymentId, error });
+          throw new ConflictException("Payment was received but refund reconciliation is pending. Please contact support.");
+        }
       }
     }
-
     if (result.kind === "NONE") {
       throw new ConflictException("Unable to reconcile this payment");
     }
@@ -398,6 +549,67 @@ export class PaymentsService {
       totalMinor: verified.totalMinor,
       currency: verified.currency,
     };
+  }
+
+  async recoverStaleOrderCreations() {
+    const staleBefore = new Date(Date.now() - 2 * 60_000);
+    const result = await this.prisma.payment.updateMany({
+      where: {
+        status: PaymentStatus.CREATING,
+        updatedAt: { lt: staleBefore },
+      },
+      data: { status: PaymentStatus.FAILED },
+    });
+    return { releasedClaims: result.count };
+  }
+
+  /**
+   * Reconcile ambiguous refund outcomes against Razorpay before an operator
+   * considers retrying them. A timeout may happen after the provider accepted
+   * the original request, so this routine never blindly issues a second refund.
+   */
+  async recoverPendingRefunds() {
+    const attempts = await this.prisma.paymentAttempt.findMany({
+      where: { status: PaymentStatus.REFUND_PENDING, refundProviderPaymentId: { not: null } },
+      include: { payment: true },
+      take: 100,
+      orderBy: { updatedAt: "asc" },
+    });
+    let reconciled = 0;
+
+    for (const attempt of attempts) {
+      if (!attempt.refundProviderPaymentId) continue;
+      try {
+        const providerPayment = await this.razorpay.fetchPayment(attempt.refundProviderPaymentId);
+        if ((providerPayment.amount_refunded ?? 0) < attempt.amountMinor) continue;
+
+        const updated = await this.prisma.paymentAttempt.updateMany({
+          where: { id: attempt.id, status: PaymentStatus.REFUND_PENDING },
+          data: { status: PaymentStatus.REFUNDED },
+        });
+        if (updated.count !== 1) continue;
+
+        if (attempt.payment.providerPaymentId === attempt.refundProviderPaymentId) {
+          await this.prisma.payment.updateMany({
+            where: {
+              id: attempt.paymentId,
+              providerPaymentId: attempt.refundProviderPaymentId,
+              status: { in: [PaymentStatus.CAPTURED, PaymentStatus.REFUND_PENDING] },
+            },
+            data: { status: PaymentStatus.REFUNDED },
+          });
+        }
+        reconciled += 1;
+      } catch (error) {
+        console.error("Pending Razorpay refund reconciliation failed", {
+          attemptId: attempt.id,
+          providerPaymentId: attempt.refundProviderPaymentId,
+          error,
+        });
+      }
+    }
+
+    return { checked: attempts.length, reconciled };
   }
 
   async reconcileCapturedPayment(input: {
@@ -416,27 +628,81 @@ export class PaymentsService {
     );
 
     if (result.kind === "REFUND_REQUIRED") {
+      const claimed = await this.prisma.paymentAttempt.updateMany({
+        where: {
+          providerOrderId: input.providerOrderId,
+          status: { in: [PaymentStatus.PENDING, PaymentStatus.AUTHORIZED, PaymentStatus.CAPTURED, PaymentStatus.FAILED] },
+        },
+        data: {
+          refundProviderPaymentId: input.providerPaymentId,
+          status: PaymentStatus.REFUND_PENDING,
+        },
+      });
+      if (claimed.count !== 1) {
+        return { ...result, refunded: false, refundPending: true };
+      }
+
       try {
-        await this.razorpay.refundPayment(
-          result.providerPaymentId,
-          input.amount,
-        );
-        await this.prisma.payment.update({
-          where: { orderId: input.orderId },
-          data: { status: PaymentStatus.REFUNDED },
+        await this.razorpay.refundPayment(result.providerPaymentId, input.amount);
+        await this.prisma.paymentAttempt.updateMany({
+          where: { providerOrderId: input.providerOrderId, status: PaymentStatus.REFUND_PENDING },
+          data: { refundProviderPaymentId: input.providerPaymentId, status: PaymentStatus.REFUNDED },
         });
+        if (!result.duplicatePayment) {
+          await this.prisma.payment.update({
+            where: { orderId: input.orderId },
+            data: { status: PaymentStatus.REFUNDED },
+          });
+        }
         return { ...result, refunded: true };
       } catch (error) {
-        console.error("Razorpay refund failed during reconciliation", {
+        console.error("Razorpay refund needs manual reconciliation", {
           orderId: input.orderId,
           providerPaymentId: result.providerPaymentId,
           error,
         });
-        return { ...result, refunded: false };
+        // Keep REFUND_PENDING to avoid an automatic duplicate refund after an
+        // ambiguous network timeout. Operations must reconcile this attempt.
+        return { ...result, refunded: false, refundPending: true };
       }
     }
 
     return result;
+  }
+
+  private async recordPaymentMethod(entity: unknown) {
+    try {
+      const e = entity as
+        | {
+            order_id?: unknown;
+            method?: unknown;
+            card?: { network?: unknown; last4?: unknown };
+            vpa?: unknown;
+            bank?: unknown;
+            wallet?: unknown;
+          }
+        | undefined;
+      if (!e || typeof e.order_id !== 'string' || typeof e.method !== 'string') return;
+      const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+      let detail: string | null = null;
+      if (e.method === 'card') {
+        const network = str(e.card?.network);
+        const last4 = str(e.card?.last4);
+        detail = [network, last4 ? `•••• ${last4}` : null].filter(Boolean).join(' ') || null;
+      } else if (e.method === 'upi') {
+        detail = str(e.vpa);
+      } else if (e.method === 'netbanking') {
+        detail = str(e.bank);
+      } else if (e.method === 'wallet') {
+        detail = str(e.wallet);
+      }
+      await this.prisma.payment.updateMany({
+        where: { providerOrderId: e.order_id },
+        data: { method: e.method, methodDetail: detail },
+      });
+    } catch (error) {
+      console.error('Unable to record payment method', error);
+    }
   }
 
   async handleWebhook(rawBody: string, signature: string) {
@@ -452,6 +718,9 @@ export class PaymentsService {
     }
 
     const event = typeof payload.event === 'string' ? payload.event : '';
+
+    // Remember how the customer last tried to pay (best effort, any payment event).
+    await this.recordPaymentMethod(payload.payload?.payment?.entity);
 
     switch (event) {
       case 'payment.captured': {
@@ -504,20 +773,14 @@ export class PaymentsService {
           );
 
           const current = await tx.payment.findUnique({ where: { id: payment.id } });
-          if (!current || current.status === PaymentStatus.CAPTURED) return;
-
-          await tx.payment.update({
-            where: { id: current.id },
-            data: {
-              providerPaymentId: paymentId ?? current.providerPaymentId,
-              status: PaymentStatus.FAILED,
-            },
-          });
+          if (!current) return;
 
           const attempt = razorpayOrderId
             ? await tx.paymentAttempt.findUnique({ where: { providerOrderId: razorpayOrderId } })
             : null;
 
+          // Always reconcile the specific failed attempt, but never let a delayed
+          // failure from an older Razorpay order mark a newer attempt as failed.
           if (attempt && attempt.status === PaymentStatus.PENDING) {
             await tx.paymentAttempt.update({
               where: { id: attempt.id },
@@ -527,6 +790,21 @@ export class PaymentsService {
               },
             });
           }
+
+          if (
+            current.status === PaymentStatus.CAPTURED ||
+            current.status === PaymentStatus.REFUND_PENDING ||
+            current.status === PaymentStatus.REFUNDED ||
+            (razorpayOrderId && current.providerOrderId !== razorpayOrderId)
+          ) return;
+
+          await tx.payment.update({
+            where: { id: current.id },
+            data: {
+              providerPaymentId: paymentId ?? current.providerPaymentId,
+              status: PaymentStatus.FAILED,
+            },
+          });
         });
 
         // A failed attempt is not an order cancellation. The customer may
@@ -563,7 +841,9 @@ export class PaymentsService {
       const payment = await tx.payment.findUnique({
         where: { id: lockedPaymentRows[0].id },
       });
-      if (!payment) return { kind: "NONE" as const };
+      if (!payment || payment.provider === 'COD') return { kind: "NONE" as const };
+      // A captured-event replay must not reopen a customer cancellation refund.
+      if (payment.providerPaymentId === providerPaymentId && (payment.status === PaymentStatus.REFUND_PENDING || payment.status === PaymentStatus.REFUNDED)) return { kind: "NONE" as const };
 
       if (
         amount !== payment.amountMinor ||
@@ -595,6 +875,7 @@ export class PaymentsService {
       ) {
         return {
           kind: "REFUND_REQUIRED" as const,
+          duplicatePayment: true as const,
           orderStatus: order.status,
           providerPaymentId,
         };
@@ -603,6 +884,17 @@ export class PaymentsService {
       const attempt = await tx.paymentAttempt.findUnique({
         where: { providerOrderId },
       });
+
+      // A capture must be tied to a persisted attempt belonging to this payment.
+      // Never trust an event merely because its amount and currency happen to match.
+      if (
+        !attempt ||
+        attempt.paymentId !== payment.id ||
+        attempt.amountMinor !== amount ||
+        attempt.currency !== currency
+      ) {
+        return { kind: "NONE" as const };
+      }
 
       await tx.payment.update({
         where: { id: payment.id },
@@ -627,28 +919,14 @@ export class PaymentsService {
       if (order.status !== OrderStatus.PENDING_PAYMENT) {
         return {
           kind: "REFUND_REQUIRED" as const,
+          duplicatePayment: false as const,
           orderStatus: order.status,
           providerPaymentId,
         };
       }
 
-      const reservation = await tx.inventoryReservation.findFirst({
-        where: {
-          orderId,
-          status: "ACTIVE",
-        },
-      });
-
-      if (!reservation && order.checkoutSource !== "CUSTOM") {
-        return {
-          kind: "REFUND_REQUIRED" as const,
-          orderStatus: order.status,
-          providerPaymentId,
-        };
-      }
-
+      // Made-to-order: no stock to consume. Capture simply confirms the order.
       if (order.checkoutSource !== "CUSTOM") {
-        await this.consumeReservationsInTransaction(tx, orderId);
         await this.recordPurchaseMetricsInTransaction(tx, orderId);
       }
 
@@ -659,6 +937,7 @@ export class PaymentsService {
       });
 
       await this.clearCapturedCartLines(tx, updatedOrder);
+      await queueWhatsAppOrder(tx, updatedOrder, 'CONFIRMED');
 
       if (updatedOrder.checkoutSource === "CUSTOM") {
         await tx.customRequest.updateMany({
@@ -715,6 +994,9 @@ export class PaymentsService {
         : null;
 
     if (!attempt) return;
+    // A previously refunded provider attempt must not trigger another refund
+    // when Razorpay redelivers the same captured event.
+    if (attempt.status === PaymentStatus.REFUNDED) return;
 
     const resolvedAmount =
       typeof amount === "number" ? amount : attempt.amountMinor;
@@ -736,30 +1018,47 @@ export class PaymentsService {
     );
 
     if (result.kind === "REFUND_REQUIRED") {
+      // Claim the attempt before calling Razorpay. Only one webhook/browser
+      // reconciliation may move it into REFUND_PENDING; duplicate deliveries
+      // must not create multiple provider refunds.
+      const claimed = await this.prisma.paymentAttempt.updateMany({
+        where: {
+          providerOrderId: attempt.providerOrderId,
+          status: { in: [PaymentStatus.PENDING, PaymentStatus.AUTHORIZED, PaymentStatus.CAPTURED, PaymentStatus.FAILED] },
+        },
+        data: {
+          refundProviderPaymentId: result.providerPaymentId,
+          status: PaymentStatus.REFUND_PENDING,
+        },
+      });
+      if (claimed.count !== 1) return;
+
       try {
-        await this.razorpay.refundPayment(
-          result.providerPaymentId,
-          resolvedAmount,
-        );
-        await this.prisma.payment.update({
-          where: { orderId: attempt.payment.orderId },
-          data: { status: PaymentStatus.REFUNDED },
+        await this.razorpay.refundPayment(result.providerPaymentId, resolvedAmount);
+        await this.prisma.paymentAttempt.updateMany({
+          where: { providerOrderId: attempt.providerOrderId, status: PaymentStatus.REFUND_PENDING },
+          data: { refundProviderPaymentId: result.providerPaymentId, status: PaymentStatus.REFUNDED },
         });
+        if (!result.duplicatePayment) {
+          await this.prisma.payment.update({
+            where: { orderId: attempt.payment.orderId },
+            data: { status: PaymentStatus.REFUNDED },
+          });
+        }
       } catch (error) {
         await this.notifications.create(
           (await this.prisma.order.findUnique({ where: { id: attempt.payment.orderId }, select: { userId: true } }))?.userId ?? "",
           {
             type: NotificationType.PAYMENT_FAILED,
             title: "Payment reconciliation requires attention",
-            message: `Payment ${result.providerPaymentId} could not be refunded automatically.`,
+            message: `Payment ${result.providerPaymentId} refund needs manual reconciliation.`,
             entityType: "ORDER",
             entityId: attempt.payment.orderId,
           },
         ).catch(() => undefined);
-        await this.prisma.payment.updateMany({
-          where: { orderId: attempt.payment.orderId },
-          data: { status: PaymentStatus.CAPTURED },
-        });
+        // Leave REFUND_PENDING: an API timeout can happen after Razorpay has
+        // accepted the refund. Do not automatically issue a potentially
+        // duplicate refund; reconcile this state against the provider dashboard.
       }
     }
   }
@@ -830,83 +1129,6 @@ export class PaymentsService {
     }
   }
 
-  private async consumeReservationsInTransaction(
-    tx: Prisma.TransactionClient,
-    orderId: string,
-  ) {
-    const reservations = await tx.inventoryReservation.findMany({
-      where: { orderId, status: "ACTIVE" },
-    });
-
-    for (const reservation of reservations) {
-      if (!reservation.productInventoryId) continue;
-
-      const updated = await tx.productInventory.updateMany({
-        where: {
-          id: reservation.productInventoryId,
-          stock: { gte: reservation.quantity },
-          reserved: { gte: reservation.quantity },
-        },
-        data: {
-          stock: { decrement: reservation.quantity },
-          reserved: { decrement: reservation.quantity },
-        },
-      });
-
-      if (updated.count !== 1) {
-        throw new BadRequestException(
-          "Unable to finalize inventory for product " +
-            reservation.productId,
-        );
-      }
-
-      await tx.inventoryReservation.update({
-        where: { id: reservation.id },
-        data: {
-          status: "CONSUMED",
-          consumedAt: new Date(),
-          releasedAt: null,
-        },
-      });
-    }
-  }
-
-  private async releaseReservationsInTransaction(
-    tx: Prisma.TransactionClient,
-    orderId: string,
-  ) {
-    const reservations = await tx.inventoryReservation.findMany({
-      where: { orderId, status: "ACTIVE" },
-    });
-
-    for (const reservation of reservations) {
-      if (!reservation.productInventoryId) continue;
-
-      const updated = await tx.productInventory.updateMany({
-        where: {
-          id: reservation.productInventoryId,
-          reserved: { gte: reservation.quantity },
-        },
-        data: { reserved: { decrement: reservation.quantity } },
-      });
-
-      if (updated.count !== 1) {
-        throw new BadRequestException(
-          "Unable to release inventory for product " +
-            reservation.productId,
-        );
-      }
-
-      await tx.inventoryReservation.update({
-        where: { id: reservation.id },
-        data: {
-          status: "RELEASED",
-          releasedAt: new Date(),
-        },
-      });
-    }
-  }
-
   private async getPayableOrder(userId: string, orderId: string): Promise<PayableOrder> {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, userId },
@@ -921,15 +1143,7 @@ export class PaymentsService {
       throw new ConflictException('Razorpay payment is not configured');
     }
 
-    const activeReservation = await this.prisma.inventoryReservation.findFirst({
-      where: {
-        orderId: order.id,
-        status: 'ACTIVE',
-        expiresAt: { gt: new Date() },
-      },
-    });
-
-    if (!activeReservation) {
+    if (!isPaymentWindowOpen(order.createdAt)) {
       throw new ConflictException(
         'This payment session has expired. Please create a new order from your cart.',
       );

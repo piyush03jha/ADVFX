@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cookies } from "next/headers";
-import { IconArrowLeft, IconChevronRight, IconMapPin, IconPackage, IconTruck, IconCreditCard } from "@tabler/icons-react";
+import { IconArrowLeft, IconMapPin, IconPackage, IconTruck, IconCreditCard } from "@tabler/icons-react";
 import { Navbar } from "@/components/layout/SiteNavbar";
 import { OrderItems } from "@/components/account/OrderItems";
 import { OrderSummary } from "@/components/account/OrderSummary";
 import { OrderTimeline } from "@/components/account/OrderTimeline";
+import { ShipmentTrackingDetails } from "@/components/account/ShipmentTrackingDetails";
+import { CancelOrderButton } from "@/components/account/CancelOrderButton";
+import { canCancelOrder } from "@/lib/order-cancellation";
 import { getBackendApiUrl } from "@/lib/backend-api";
 import { AUTH_COOKIE_NAME } from "@/lib/auth";
 import { resolveMediaUrl } from "@/lib/media-url";
@@ -58,8 +61,11 @@ async function getOrder(id: string) {
     payment: { provider: string; status: string } | null;
     shipment: {
       status: string;
+      carrier: string | null;
       trackingNumber: string | null;
       trackingUrl: string | null;
+      shippedAt?: string | null;
+      deliveredAt?: string | null;
     } | null;
   };
 }
@@ -90,7 +96,7 @@ export default async function OrderTrackingPage({ params }: OrderPageProps) {
     total: order.totalMinor / 100,
     paymentMethod: {
       type: order.payment?.provider ?? "Payment",
-      label: order.payment?.status ?? "Pending",
+      label: order.payment?.provider === "COD" ? (order.payment.status === "CAPTURED" ? "Cash collected" : order.payment.status === "PENDING" ? "Pay on delivery" : order.payment.status) : order.payment?.status ?? "Pending",
     },
     shippingAddress: {
       name: order.shippingAddress.fullName,
@@ -105,6 +111,8 @@ export default async function OrderTrackingPage({ params }: OrderPageProps) {
   };
 
   const shipment = order.shipment;
+  const closed = ["CANCELLED", "REFUNDED"].includes(order.status);
+  const cancellable = canCancelOrder(order);
 
   return (
     <>
@@ -137,32 +145,29 @@ export default async function OrderTrackingPage({ params }: OrderPageProps) {
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><IconTruck size={18} /></div>
                   <div>
                     <p className="text-[8px] uppercase tracking-[0.16em] text-primary">Shipment status</p>
-                    <h2 className="mt-1 text-lg font-medium text-foreground">{shipment ? label(shipment.status) : label(order.status)}</h2>
-                    <p className="mt-1 text-xs leading-5 text-muted">
-                      {shipment?.trackingNumber ? `Tracking number: ${shipment.trackingNumber}` : "Shipment details will appear after fulfillment."}
-                    </p>
+                    <h2 className="mt-1 text-lg font-medium text-foreground">{closed ? label(order.status) : shipment ? label(shipment.status) : label(order.status)}</h2>
+                    <p className="mt-1 text-xs leading-5 text-muted">Last status recorded by our fulfillment team.</p>
                   </div>
                 </div>
-                {shipment?.trackingUrl && (
-                  <a href={shipment.trackingUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-primary">
-                    Track carrier <IconChevronRight size={13} />
-                  </a>
-                )}
+                {closed ? <p className="mt-4 text-xs leading-5 text-muted">{order.status === "REFUNDED" ? "This order has been refunded." : "This order has been cancelled."} {order.payment?.status === "REFUND_PENDING" ? "Your refund is pending. Contact support if you need assistance." : order.payment?.status === "REFUNDED" ? "Your refund has been processed." : ""}</p> : <ShipmentTrackingDetails carrier={shipment?.carrier} trackingNumber={shipment?.trackingNumber} trackingUrl={shipment?.trackingUrl} />}
               </section>
 
               <section className="rounded-2xl border border-border bg-surface/55 p-4 sm:p-5">
                 <div className="mb-4 flex items-center gap-2"><IconPackage size={15} className="text-primary" /><h2 className="text-xs font-medium uppercase tracking-[0.12em]">Order timeline</h2></div>
+                {closed ? <p className="text-xs text-muted">Fulfillment is closed for this order.</p> : <>
+                <p className="mb-4 text-xs text-muted">For current parcel location and delivery scans, use the courier tracking link above.</p>
                 <OrderTimeline
                   events={[
                     { status: "placed", title: "Order placed", description: "Your order has been received.", timestamp: new Date(order.createdAt).toLocaleString("en-IN"), completed: true },
-                    { status: "confirmed", title: "Payment confirmed", description: "Payment confirmation for this order.", timestamp: order.payment?.status === "CAPTURED" ? "Confirmed" : "", completed: order.payment?.status === "CAPTURED", current: order.status === "CONFIRMED" },
+                    { status: "confirmed", title: order.payment?.provider === "COD" ? "Order confirmed" : "Payment confirmed", description: order.payment?.provider === "COD" ? "Payment is due on delivery." : "Payment confirmation for this order.", timestamp: order.payment?.status === "CAPTURED" ? "Confirmed" : "", completed: order.payment?.provider === "COD" ? ["CONFIRMED", "PROCESSING", "READY_TO_SHIP", "SHIPPED", "DELIVERED"].includes(order.status) : order.payment?.status === "CAPTURED", current: order.status === "CONFIRMED" },
                     { status: "processing", title: "Processing", description: "Your order is being prepared.", timestamp: "", completed: ["PROCESSING","READY_TO_SHIP","SHIPPED","DELIVERED"].includes(order.status), current: order.status === "PROCESSING" },
                     { status: "packed", title: "Ready to ship", description: "Your order is ready for shipment.", timestamp: "", completed: ["READY_TO_SHIP","SHIPPED","DELIVERED"].includes(order.status), current: order.status === "READY_TO_SHIP" },
-                    { status: "shipped", title: "Shipped", description: "Your package has left our facility.", timestamp: shipment?.trackingNumber ? "Tracking available" : "", completed: ["SHIPPED","DELIVERED"].includes(order.status), current: order.status === "SHIPPED" },
-                    { status: "in_transit", title: "In transit", description: "Your package is moving toward you.", timestamp: "", completed: shipment?.status === "IN_TRANSIT" || shipment?.status === "DELIVERED", current: shipment?.status === "IN_TRANSIT" },
+                    { status: "shipped", title: "Shipped", description: "Your package has left our facility.", timestamp: shipment?.trackingNumber ? "Tracking available" : "", completed: ["SHIPPED","DELIVERED"].includes(order.status), current: order.status === "SHIPPED" && shipment?.status !== "IN_TRANSIT" },
+                    { status: "in_transit", title: "In transit", description: "Your package is moving toward you.", timestamp: "", completed: shipment?.status === "IN_TRANSIT" || shipment?.status === "DELIVERED" || order.status === "DELIVERED", current: order.status === "SHIPPED" && shipment?.status === "IN_TRANSIT" },
                     { status: "delivered", title: "Delivered", description: "Your order has been delivered.", timestamp: "", completed: order.status === "DELIVERED" || shipment?.status === "DELIVERED", current: order.status === "DELIVERED" },
                   ]}
                 />
+                </>}
               </section>
 
               <section className="rounded-2xl border border-border bg-surface/55 p-4 sm:p-5">
@@ -187,10 +192,11 @@ export default async function OrderTrackingPage({ params }: OrderPageProps) {
 
               <section className="rounded-2xl border border-border bg-surface/55 p-4 sm:p-5">
                 <div className="flex items-center gap-2"><IconCreditCard size={14} className="text-primary" /><h2 className="text-[10px] font-medium uppercase tracking-[0.12em]">Payment</h2></div>
-                <div className="mt-3 space-y-2 text-[10px]"><div className="flex justify-between gap-4"><span className="text-muted">Provider</span><span>{order.payment?.provider ?? "—"}</span></div><div className="flex justify-between gap-4"><span className="text-muted">Status</span><span>{order.payment?.status ?? "PENDING"}</span></div></div>
+                <div className="mt-3 space-y-2 text-[10px]"><div className="flex justify-between gap-4"><span className="text-muted">Provider</span><span>{order.payment?.provider === "COD" ? "Cash on delivery" : order.payment?.provider ?? "—"}</span></div><div className="flex justify-between gap-4"><span className="text-muted">Status</span><span>{order.payment?.provider === "COD" && order.payment.status === "PENDING" ? "Due on delivery" : order.payment?.provider === "COD" && order.payment.status === "CAPTURED" ? "Collected" : order.payment?.status ?? "PENDING"}</span></div></div>
               </section>
 
               <div className="grid gap-2">
+                {cancellable && <CancelOrderButton orderId={order.id} prepaid={order.payment?.provider === "RAZORPAY"} />}
                 <Link href="/account/orders" className="flex min-h-11 items-center justify-center rounded-xl bg-primary text-xs font-medium text-white">Back to orders</Link>
                 <Link href="/shop" className="flex min-h-11 items-center justify-center rounded-xl border border-border text-xs font-medium text-foreground">Continue shopping</Link>
               </div>

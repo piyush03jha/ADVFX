@@ -2,7 +2,9 @@ import {
   IsBoolean,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
+  IsPositive,
   IsString,
   Matches,
   MaxLength,
@@ -59,6 +61,21 @@ export class CreateProductDto {
 
   @IsOptional()
   @IsBoolean()
+  ordersEnabled?: boolean;
+
+  /** false = one fixed-size product priced from its weight (Medium charges). Defaults to true. */
+  @IsOptional()
+  @IsBoolean()
+  hasSizes?: boolean;
+
+  /** Model weight in grams for a product without sizes; its price is calculated from it. */
+  @IsOptional()
+  @IsNumber()
+  @IsPositive()
+  fixedWeightGrams?: number;
+
+  @IsOptional()
+  @IsBoolean()
   isFeatured?: boolean;
 
   @IsOptional()
@@ -80,10 +97,6 @@ export class CreateProductDto {
 
   @IsOptional()
   @IsString()
-  scale?: string;
-
-  @IsOptional()
-  @IsString()
   dimensions?: string;
 
   @IsOptional()
@@ -102,13 +115,4 @@ export class CreateProductDto {
   @IsString()
   weight?: string;
 
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  stock?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  lowStockAt?: number;
 }

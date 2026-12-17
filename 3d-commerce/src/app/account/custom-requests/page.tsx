@@ -85,7 +85,7 @@ export default function CustomRequestsPage() {
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">
               Start a custom build and your request history will appear here.
             </p>
-            <Link href="/custom" className="mt-6 inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-xs font-semibold text-white">
+            <Link href="/custom" className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-white">
               Start a custom build <IconArrowUpRight size={14} />
             </Link>
           </div>
@@ -97,24 +97,24 @@ export default function CustomRequestsPage() {
                 href={`/account/custom-requests/${request.id}`}
                 className="group block rounded-2xl border border-border bg-surface p-4 shadow-[0_16px_50px_rgba(0,0,0,0.1)] transition-all hover:-translate-y-0.5 hover:border-primary/30 sm:p-5"
               >
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between sm:gap-4">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-foreground">{request.title}</p>
-                    <p className="mt-1 text-[10px] text-muted">{new Date(request.createdAt).toLocaleDateString("en-IN")}</p>
+                    <p className="break-words text-base font-medium text-foreground sm:truncate">{request.title}</p>
+                    <p className="mt-1 text-sm text-muted">{new Date(request.createdAt).toLocaleDateString("en-IN")}</p>
                   </div>
-                  <span className="shrink-0 rounded-full bg-primary/10 px-2.5 py-1 text-[9px] font-medium uppercase tracking-[0.08em] text-primary">
+                  <span className="max-w-full shrink-0 rounded-full bg-primary/10 px-3 py-1.5 text-xs font-medium uppercase tracking-[0.08em] text-primary">
                     {label(request.status)}
                   </span>
                 </div>
 
                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                  <div><p className="text-[9px] uppercase tracking-[0.12em] text-muted">References</p><p className="mt-1 text-xs font-medium text-foreground">{request.referenceFileCount}</p></div>
-                  <div><p className="text-[9px] uppercase tracking-[0.12em] text-muted">Revisions</p><p className="mt-1 text-xs font-medium text-foreground">{request.revisionCount}</p></div>
-                  <div><p className="text-[9px] uppercase tracking-[0.12em] text-muted">Price</p><p className="mt-1 text-xs font-medium text-foreground">{request.priceMinor != null ? money(request.priceMinor, request.priceCurrency ?? "INR") : request.quote ? money(request.quote.amountMinor, request.quote.currency) : "Unavailable"}</p></div>
+                  <div><p className="text-xs uppercase tracking-[0.12em] text-muted">References</p><p className="mt-1 text-sm font-medium text-foreground">{request.referenceFileCount}</p></div>
+                  <div><p className="text-xs uppercase tracking-[0.12em] text-muted">Revisions</p><p className="mt-1 text-sm font-medium text-foreground">{request.revisionCount}</p></div>
+                  <div><p className="text-xs uppercase tracking-[0.12em] text-muted">Price</p><p className="mt-1 text-sm font-medium text-foreground">{request.priceMinor != null ? money(request.priceMinor, request.priceCurrency ?? "INR") : request.quote ? money(request.quote.amountMinor, request.quote.currency) : "Unavailable"}</p></div>
                 </div>
 
                 <div className="mt-4 flex items-center justify-between border-t border-border pt-3">
-                  <span className="text-[10px] text-muted">View request details</span>
+                  <span className="text-sm text-muted">View request details</span>
                   <IconChevronRight size={15} className="text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
                 </div>
               </Link>

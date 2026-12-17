@@ -4,16 +4,24 @@ import { AuthCaptchaService } from './captcha.service';
 describe('AuthCaptchaService', () => {
   const originalFetch = global.fetch;
   let service: AuthCaptchaService;
+  const prisma = {
+    authCaptchaNonce: { createMany: jest.fn(), deleteMany: jest.fn() },
+  } as any;
 
   beforeEach(() => {
-    service = new AuthCaptchaService();
+    jest.resetAllMocks();
+    prisma.authCaptchaNonce.createMany.mockResolvedValue({ count: 1 });
+    prisma.authCaptchaNonce.deleteMany.mockResolvedValue({ count: 0 });
+    service = new AuthCaptchaService(prisma);
     process.env.AUTH_CAPTCHA_SECRET = 'test-captcha-secret';
+    process.env.DISTRIBUTED_CAPTCHA_REPLAY_ENABLED = 'true';
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
     global.fetch = originalFetch;
     delete process.env.AUTH_CAPTCHA_PROVIDER;
+    delete process.env.DISTRIBUTED_CAPTCHA_REPLAY_ENABLED;
     delete process.env.TURNSTILE_SECRET;
     delete process.env.TURNSTILE_SECRET_KEY;
     delete process.env.TURNSTILE_SITE_KEY;
@@ -22,21 +30,22 @@ describe('AuthCaptchaService', () => {
     delete process.env.CORS_ORIGINS;
   });
 
-  it('accepts a correct math answer and matching purpose', () => {
+  it('accepts a correct math answer and matching purpose', async () => {
     const challenge = service.issue('login');
     if (challenge.provider !== 'math') throw new Error('Expected math CAPTCHA');
     const answer = challenge.operator === '+' ? challenge.first + challenge.second : challenge.first - challenge.second;
-    expect(() => service.verify(challenge.token, String(answer), 'login')).not.toThrow();
+    await expect(service.verify(challenge.token, String(answer), 'login')).resolves.toBeUndefined();
   });
 
-  it('rejects incorrect answers, purpose changes, and replay', () => {
+  it('rejects incorrect answers, purpose changes, and replay', async () => {
     const challenge = service.issue('register');
     if (challenge.provider !== 'math') throw new Error('Expected math CAPTCHA');
     const answer = challenge.operator === '+' ? challenge.first + challenge.second : challenge.first - challenge.second;
-    expect(() => service.verify(challenge.token, '99', 'register')).toThrow(BadRequestException);
-    expect(() => service.verify(challenge.token, String(answer), 'login')).toThrow(BadRequestException);
-    expect(() => service.verify(challenge.token, String(answer), 'register')).not.toThrow();
-    expect(() => service.verify(challenge.token, String(answer), 'register')).toThrow(BadRequestException);
+    await expect(service.verify(challenge.token, '99', 'register')).rejects.toThrow(BadRequestException);
+    await expect(service.verify(challenge.token, String(answer), 'login')).rejects.toThrow(BadRequestException);
+    prisma.authCaptchaNonce.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    await expect(service.verify(challenge.token, String(answer), 'register')).resolves.toBeUndefined();
+    await expect(service.verify(challenge.token, String(answer), 'register')).rejects.toThrow(BadRequestException);
   });
 
   it('issues a Turnstile challenge when configured', () => {
@@ -100,4 +109,32 @@ describe('AuthCaptchaService', () => {
     delete process.env.TURNSTILE_SECRET_KEY;
     await expect(service.verifyForAuth('token', undefined, 'login')).rejects.toThrow(ServiceUnavailableException);
   });
+
+  it('uses a shared database insert to reject CAPTCHA replays across replicas', async () => {
+    const challenge = service.issue('login');
+    if (challenge.provider !== 'math') throw new Error('Expected math CAPTCHA');
+    const answer = challenge.operator === '+' ? challenge.first + challenge.second : challenge.first - challenge.second;
+
+    prisma.authCaptchaNonce.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    await expect(service.verify(challenge.token, String(answer), 'login')).resolves.toBeUndefined();
+    await expect(service.verify(challenge.token, String(answer), 'login')).rejects.toThrow(BadRequestException);
+
+    expect(prisma.authCaptchaNonce.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({
+        nonce: expect.any(String),
+        expiresAt: expect.any(Date),
+      })],
+      skipDuplicates: true,
+    });
+  });
+
+  it('fails closed when the shared replay store is unavailable', async () => {
+    const challenge = service.issue('login');
+    if (challenge.provider !== 'math') throw new Error('Expected math CAPTCHA');
+    const answer = challenge.operator === '+' ? challenge.first + challenge.second : challenge.first - challenge.second;
+    prisma.authCaptchaNonce.createMany.mockRejectedValue(new Error('database unavailable'));
+
+    await expect(service.verify(challenge.token, String(answer), 'login')).rejects.toThrow(ServiceUnavailableException);
+  });
+
 });

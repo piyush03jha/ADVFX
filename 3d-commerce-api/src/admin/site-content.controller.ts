@@ -10,6 +10,17 @@ export class SiteContentController {
     if (!allowed.has(key)) return { key, value: null };
     const row = await this.prisma.siteSetting.findUnique({ where: { key } });
     if (!row) return { key, value: null };
-    try { return { key, value: JSON.parse(row.value) }; } catch { return { key, value: row.value }; }
+    let value: unknown = row.value;
+    try {
+      value = JSON.parse(row.value);
+      // Older versions saved the FAQ editor's JSON text as a JSON string.
+      if (key === 'faq' && typeof value === 'string') {
+        const entries: unknown = JSON.parse(value);
+        if (Array.isArray(entries)) value = entries;
+      }
+    } catch {
+      // Preserve legacy plain text and let the storefront validate the shape.
+    }
+    return { key, value };
   }
 }

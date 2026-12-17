@@ -12,16 +12,19 @@ interface ShopPageProps {
 
 export default async function ShopPage({ searchParams }: ShopPageProps) {
   const params = await searchParams;
+
   return (
     <>
-      <JsonLd data={{
-        "@context": "https://schema.org",
-        "@type": "BreadcrumbList",
-        itemListElement: [
-          { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl("/") },
-          { "@type": "ListItem", position: 2, name: "Shop", item: absoluteUrl("/shop") },
-        ],
-      }} />
+      <JsonLd
+        data={{
+          "@context": "https://schema.org",
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: "Home", item: absoluteUrl("/") },
+            { "@type": "ListItem", position: 2, name: "Shop", item: absoluteUrl("/shop") },
+          ],
+        }}
+      />
       <Navbar />
       <main id="main-content" className="min-h-svh overflow-x-clip bg-background">
         <ShopListing searchParams={params} basePath="/shop" />
@@ -33,8 +36,9 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
 export async function generateMetadata({ searchParams }: ShopPageProps): Promise<Metadata> {
   return shopListingMetadata({
     path: "/shop",
-    title: "Shop 3D Printed Models & Collectibles",
-    description: "Explore physical 3D printed collectibles, character figures, miniatures and display models from Voxel3D. Browse product details and order online, with shipping across India.",
+    title: "Shop 3D Printed Models",
+    description:
+      "Shop physical 3D printed models, figures, miniatures and collectibles from Voxel3D. View product details and selected 3D previews, then order online in India.",
     searchParams: await searchParams,
   });
 }

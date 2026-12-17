@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { getBackendApiUrl } from "@/lib/backend-api";
+import { getBackendApiUrl, getTrustedClientIpHeaders } from "@/lib/backend-api";
 
 function copyAssetHeaders(response: Response) {
   const headers = new Headers();
@@ -37,15 +37,24 @@ export async function GET(
   }
 
   const cache = (globalThis as { caches?: { default?: Cache } }).caches?.default;
-  const cacheKey = new Request(request.url);
-  const hit = await cache?.match(cacheKey);
-  if (hit) return hit;
+  const cacheUrl = new URL(request.url);
+  // Asset routes do not use query parameters to select representations. Avoid
+  // cache fragmentation/bypass from arbitrary cache-busting query strings.
+  cacheUrl.search = "";
+  const cacheKey = new Request(cacheUrl.toString());
+  const range = request.headers.get("range");
+
+  // Range responses are representation-specific (206 + Content-Range). Never
+  // satisfy them from, or store them in, the full-object Cache API entry.
+  if (!range) {
+    const hit = await cache?.match(cacheKey);
+    if (hit) return hit;
+  }
 
   try {
     const namespace = path[0];
     const backendPath = path.slice(1).map(encodeURIComponent).join("/");
-    const range = request.headers.get("range");
-    const backendHeaders = new Headers();
+    const backendHeaders = new Headers(await getTrustedClientIpHeaders(request));
     if (range) backendHeaders.set("range", range);
 
     const response = await fetch(
@@ -79,7 +88,7 @@ export async function GET(
 
     // Cloudflare Cache API does not use partial 206 responses as reusable
     // full-object entries. Only cache complete responses.
-    if (cache && response.status === 200) {
+    if (cache && !range && response.status === 200) {
       getCloudflareContext().ctx.waitUntil(cache.put(cacheKey, out.clone()));
     }
 

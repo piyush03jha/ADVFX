@@ -9,8 +9,11 @@ import { ThemeProvider } from "@/context/ThemeContext";
 import { SiteChrome } from "@/components/layout/SiteChrome";
 import { JsonLd } from "@/components/seo/JsonLd";
 import {
+  HOME_DESCRIPTION,
+  HOME_TITLE,
   SITE_DESCRIPTION,
   SITE_LOGO_PATH,
+  SITE_PUBLISHED_ISO,
   SITE_NAME,
   SITE_SAME_AS,
   SITE_TAGLINE,
@@ -34,22 +37,33 @@ export const metadata: Metadata = {
   },
 
   title: {
-    default: `${SITE_NAME} — ${SITE_TAGLINE}`,
+    default: HOME_TITLE,
     template: `%s | ${SITE_NAME}`,
   },
 
-  description: SITE_DESCRIPTION,
-  alternates: { canonical: "/" },
-
+  description: HOME_DESCRIPTION,
+  alternates: {
+    canonical: "/",
+    types: {
+      "text/plain": [
+        { url: "/llms.txt", title: "llms.txt" },
+        { url: "/llms-small.txt", title: "llms-small.txt" },
+      ],
+    },
+  },
+  // `article:*` tags are for articles, not a storefront, and a modified_time of
+  // "now" on every request is misleading to crawlers, so they are not emitted.
   applicationName: SITE_NAME,
   category: "shopping",
   keywords: [
     "Voxel3D",
     "voxel3d.org",
+    "buy 3D printed models in India",
     "3D printed models",
+    "3D printed figures",
     "3D printed collectibles",
-    "custom 3D printing India",
-    "3D printed figurines",
+    "buy 3D printed figurines online",
+    "custom 3D printed models from photos",
   ],
   robots: {
     index: true,
@@ -62,7 +76,7 @@ export const metadata: Metadata = {
     siteName: SITE_NAME,
     title: `${SITE_NAME} — ${SITE_TAGLINE}`,
     description:
-      "Premium physical 3D models, custom 3D creations, and collectibles built with obsessive attention to detail.",
+      "Buy physical 3D printed models, figures and collectibles in India. Explore selected 3D previews or request a custom physical model from reference images.",
     url: SITE_URL,
     locale: "en_IN",
     images: [{ url: SITE_LOGO_PATH, alt: `${SITE_NAME} logo` }],
@@ -72,7 +86,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: `${SITE_NAME} — ${SITE_TAGLINE}`,
     description:
-      "Premium physical 3D models, custom 3D creations, and collectibles built with obsessive attention to detail.",
+      "Buy physical 3D printed models, figures, miniatures and collectibles in India from Voxel3D. Explore selected 3D previews or request a custom physical model from reference images.",
     images: [SITE_LOGO_PATH],
   },
 };
@@ -88,7 +102,15 @@ const organizationJsonLd = {
       url: SITE_URL,
       logo: absoluteUrl(SITE_LOGO_PATH),
       description: SITE_DESCRIPTION,
-      areaServed: "IN",
+      foundingDate: SITE_PUBLISHED_ISO.slice(0, 10),
+      areaServed: { "@type": "Country", name: "India" },
+      knowsAbout: [
+        "Physical 3D printed models",
+        "3D printed figures and collectibles",
+        "Miniatures and display models",
+        "Custom physical model requests from reference images",
+        "Interactive 3D product previews",
+      ],
       ...(SITE_SAME_AS.length ? { sameAs: SITE_SAME_AS } : {}),
     },
     {
@@ -112,19 +134,27 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#eceef3" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0b0f" },
-  ],
+  themeColor: "#0a0b0f",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${fraunces.variable} h-full antialiased`}
+      data-theme="dark"
+      suppressHydrationWarning
+      style={{ colorScheme: "dark" }}
+      className={`${geistSans.variable} ${geistMono.variable} ${fraunces.variable} dark h-full antialiased`}
     >
       <head>
+        {/* Dark by default; only switch to light if the visitor chose it. Runs before paint to avoid a flash. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `try{var l=localStorage.getItem("advfx-theme-v2")==="light",r=document.documentElement;r.classList.toggle("dark",!l);r.dataset.theme=l?"light":"dark";r.style.colorScheme=l?"light":"dark"}catch(e){}`,
+          }}
+        />
+        {/* Optional logo replay only; normal visits must never be covered. */}
+        <script dangerouslySetInnerHTML={{ __html: `try{var d=document.documentElement;if(location.pathname==="/"&&new URLSearchParams(location.search).get("intro")==="1"){d.setAttribute("data-intro","pending");setTimeout(function(){d.removeAttribute("data-intro")},6000)}}catch(e){}` }} />
         <link
           rel="preconnect"
           href="https://api.voxel3d.org"

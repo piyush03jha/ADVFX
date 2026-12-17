@@ -44,8 +44,8 @@ export class ShippingService {
 
     return {
       postalCode: normalized,
-      deliverable: rule ? rule.active && rule.coverage === 'DELIVERED' : true,
-      rule: rule?.coverage ?? 'DEFAULT',
+      deliverable: !rule?.active || rule.coverage === 'DELIVERED',
+      rule: rule?.active ? rule.coverage : 'DEFAULT',
       message: rule?.active && rule.coverage === 'NOT_DELIVERED'
         ? 'We currently do not deliver to this postal code.'
         : 'Delivery is available to this postal code.',
@@ -84,6 +84,7 @@ export class ShippingService {
   }
 
   private matches(rule: any, context: ShippingQuoteContext) {
+    if (context.excludeWeightBased && rule.type === ShippingRuleType.WEIGHT_BASED) return false;
     if (rule.countryCode && rule.countryCode.toUpperCase() !== context.country.toUpperCase()) return false;
     if (rule.stateCode && rule.stateCode.toUpperCase() !== context.state.toUpperCase()) return false;
 

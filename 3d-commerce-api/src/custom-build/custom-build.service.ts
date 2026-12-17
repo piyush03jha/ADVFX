@@ -8,13 +8,18 @@ import {
 import {
   CustomRequestStatus,
   NotificationType,
+  Prisma,
 } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { StorageService } from "../storage/storage.service";
+import { ShippingService } from "../shipping/shipping.service";
+import { DEFAULT_GST_RATE_BPS } from "../pricing/pricing.service";
 import { CreateCustomRequestDto } from "./dto/create-custom-request.dto";
 import { CustomPricingDto } from "./dto/custom-pricing.dto";
+import { ConfirmCustomPaymentDto } from "./dto/confirm-custom-payment.dto";
+import { normalizeWhatsAppPhone, queueWhatsAppOrder } from "../notifications/whatsapp-order";
 
 type CustomPricingInput = Pick<
   CustomPricingDto,
@@ -45,6 +50,7 @@ export class CustomBuildService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly storage: StorageService,
+    private readonly shipping: ShippingService,
   ) {}
 
   async quote(input: CustomPricingInput) {
@@ -53,6 +59,9 @@ export class CustomBuildService {
   }
 
   private async calculateConfiguredPrice(input: CustomPricingInput) {
+    if (!Number.isInteger(input.sizeCm) || input.sizeCm < 5 || input.sizeCm > 500) {
+      throw new BadRequestException("Choose a configured whole-centimetre height point from 5 to 500 cm.");
+    }
     const category = await this.prisma.customBuildCategory.findUnique({
       where: { slug: input.category },
       include: {
@@ -62,9 +71,7 @@ export class CustomBuildService {
     });
     if (!category || !category.isActive) throw new BadRequestException("Custom category is unavailable");
 
-    // Heights are entered to one decimal place; round so 12.0000001 cannot fall
-    // between two admin ranges.
-    const heightCm = Math.round(input.sizeCm * 10) / 10;
+    const heightCm = input.sizeCm;
     const range = category.heightRanges.find((item) => heightCm >= item.minCm && heightCm <= item.maxCm);
     if (!range) {
       const available = category.heightRanges.map((item) => `${item.minCm}–${item.maxCm} cm`).join(", ");
@@ -81,10 +88,26 @@ export class CustomBuildService {
     // add their own admin-set price on top, exactly as they are shown on the form.
     let amountMinor = range.priceMinor;
     if (category.slug === "person") {
-      const body = by("body", input.bodyType), frame = by("frame", input.subjectType);
-      if (!body || !frame) throw new BadRequestException("Person build has an invalid configuration");
-      amountMinor += body.priceMinor + frame.priceMinor;
-      selected.push(body, frame);
+      // Body/frame add-ons only apply when the admin still has options in that
+      // section. Previously a missing section made every height fail with
+      // "invalid configuration", even though the height itself was priced.
+      const hasOptions = (section: string) => category.options.some((o) => o.section === section);
+      for (const [section, slug, label] of [
+        ["body", input.bodyType, "body type"],
+        ["frame", input.subjectType, "frame"],
+      ] as const) {
+        if (!hasOptions(section)) continue;
+        const option = by(section, slug);
+        if (!option) {
+          throw new BadRequestException(
+            slug
+              ? `The selected ${label} "${slug}" is not available. Please choose another option.`
+              : `Please choose a ${label}.`,
+          );
+        }
+        amountMinor += option.priceMinor;
+        selected.push(option);
+      }
     }
 
     return {
@@ -130,12 +153,26 @@ export class CustomBuildService {
   async createConfigCategory(data: { slug: string; name: string; description?: string; basePriceMinor?: number; sortOrder?: number; isActive?: boolean }) {
     return this.prisma.customBuildCategory.create({ data: { slug: data.slug.trim().toLowerCase(), name: data.name.trim(), description: data.description?.trim() || null, basePriceMinor: data.basePriceMinor ?? 0, sortOrder: data.sortOrder ?? 0, isActive: data.isActive !== false } });
   }
+  async deleteConfigCategory(id: string) {
+    const category = await this.prisma.customBuildCategory.findUnique({ where: { id }, select: { id: true, slug: true } });
+    if (!category) throw new NotFoundException("Custom category not found");
+    const requestCount = await this.prisma.customRequest.count({ where: { category: category.slug } });
+    if (requestCount > 0) {
+      // Preserve historical custom requests and their category configuration.
+      throw new ConflictException("This category has existing custom orders. Deactivate it instead of deleting it.");
+    }
+    return this.prisma.customBuildCategory.delete({ where: { id } });
+  }
+
   async updateConfigCategory(id: string, dto: UpdateCustomBuildCategoryDto) { return this.prisma.customBuildCategory.update({ where: { id }, data: dto }); }
   async createConfigOption(categoryId: string, dto: CreateCustomBuildOptionDto) { return this.prisma.customBuildOption.create({ data: { ...dto, categoryId, priceMinor: dto.priceMinor ?? 0, sortOrder: dto.sortOrder ?? 0, isActive: dto.isActive !== false } }); }
   async updateConfigOption(id: string, dto: UpdateCustomBuildOptionDto) { return this.prisma.customBuildOption.update({ where: { id }, data: dto }); }
   async deleteConfigOption(id: string) { return this.prisma.customBuildOption.delete({ where: { id } }); }
 
   private async assertHeightRangeValid(categoryId: string, minCm: number, maxCm: number, isActive: boolean, ignoreId?: string) {
+    if (!Number.isInteger(minCm) || !Number.isInteger(maxCm) || minCm < 5 || maxCm > 500) {
+      throw new BadRequestException("Height points must be whole centimetres from 5 to 500 cm");
+    }
     if (minCm > maxCm) throw new BadRequestException("Minimum height cannot be greater than maximum height");
     if (!isActive) return;
     const overlapping = await this.prisma.customBuildHeightRange.findFirst({
@@ -195,13 +232,41 @@ export class CustomBuildService {
     return updated;
   }
 
+  async checkoutQuote(userId: string, requestId: string, shippingAddressId: string, db: Prisma.TransactionClient = this.prisma) {
+    const request = await db.customRequest.findFirst({ where: { id: requestId, userId } });
+    if (!request) throw new NotFoundException("Custom request not found");
+    if (!request.priceMinor || request.priceMinor <= 0 || request.priceCurrency !== "INR") {
+      throw new BadRequestException("Custom request is missing a valid INR price");
+    }
+    const address = await db.address.findFirst({ where: { id: shippingAddressId, userId } });
+    if (!address) throw new NotFoundException("Shipping address not found");
+    const postalCode = address.postalCode?.trim().toUpperCase();
+    if (postalCode) {
+      const zone = await db.deliveryZone.findUnique({ where: { postalCode }, select: { active: true, coverage: true } });
+      if (zone?.active && zone.coverage === "NOT_DELIVERED") throw new BadRequestException("We currently do not deliver to postal code " + postalCode);
+    }
+    const subtotalMinor = request.priceMinor;
+    // Weight-based shipping is reserved for regular catalog checkout.
+    const shipping = await this.shipping.quote({ subtotalMinor, weightGrams: 0, excludeWeightBased: true, country: address.country || "IN", state: address.state || "" });
+    if (!shipping.ruleId) {
+      throw new BadRequestException("Custom delivery charges are not configured for this address. Please contact support or choose another delivery address.");
+    }
+    const taxMinor = Math.round(subtotalMinor * DEFAULT_GST_RATE_BPS / 10000);
+    const shippingMinor = shipping.amountMinor;
+    return { currency: "INR", subtotalMinor, shippingMinor, taxMinor, totalMinor: subtotalMinor + shippingMinor + taxMinor, gstRateBps: DEFAULT_GST_RATE_BPS, shipping };
+  }
+
   async checkout(
     userId: string,
     requestId: string,
     shippingAddressId: string,
     idempotencyKey?: string,
   ) {
-    const request = await this.prisma.customRequest.findFirst({
+    return this.prisma.$transaction(async (tx) => {
+    // Serialize checkouts for the same request, including attempts with
+    // different idempotency keys in two browser tabs.
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CustomRequest" WHERE "id" = ${requestId} AND "userId" = ${userId} FOR UPDATE`);
+    const request = await tx.customRequest.findFirst({
       where: { id: requestId, userId },
     });
     if (!request) throw new NotFoundException("Custom request not found");
@@ -209,10 +274,23 @@ export class CustomBuildService {
       throw new BadRequestException("Custom request is missing a valid price configuration");
     }
 
-    const address = await this.prisma.address.findFirst({
+    const address = await tx.address.findFirst({
       where: { id: shippingAddressId, userId },
     });
     if (!address) throw new NotFoundException("Shipping address not found");
+
+    const postalCode = address.postalCode?.trim().toUpperCase();
+    if (postalCode) {
+      const deliveryZone = await tx.deliveryZone.findUnique({
+        where: { postalCode },
+        select: { active: true, coverage: true },
+      });
+      if (deliveryZone?.active && deliveryZone.coverage === "NOT_DELIVERED") {
+        throw new BadRequestException(
+          "We currently do not deliver to postal code " + postalCode,
+        );
+      }
+    }
 
     if (request.status === "CANCELLED") {
       throw new BadRequestException("Cancelled custom requests cannot be purchased");
@@ -222,7 +300,7 @@ export class CustomBuildService {
     }
 
     if (request.orderId) {
-      const linkedOrder = await this.prisma.order.findUnique({
+      const linkedOrder = await tx.order.findUnique({
         where: { id: request.orderId },
         include: {
           payment: true,
@@ -232,11 +310,37 @@ export class CustomBuildService {
         },
       });
       if (linkedOrder?.status === "PENDING_PAYMENT") {
+        // Recalculate tax and delivery when the address or shipping rules change.
+        const totals = await this.checkoutQuote(userId, requestId, shippingAddressId, tx);
+        if (linkedOrder.payment?.providerOrderId || (linkedOrder.payment && linkedOrder.payment.status !== "PENDING" && linkedOrder.payment.status !== "FAILED")) {
+          if (linkedOrder.shippingAddressId !== address.id || linkedOrder.totalMinor !== totals.totalMinor) {
+            throw new ConflictException("Payment has already been prepared. Please contact support to change the delivery address or total.");
+          }
+          return { requestId: request.id, order: linkedOrder };
+        }
         // Reuse the unpaid order, but honour the address picked on this attempt.
-        if (linkedOrder.shippingAddressId !== address.id) {
-          const updated = await this.prisma.order.update({
+        if (linkedOrder.shippingAddressId !== address.id || linkedOrder.totalMinor !== totals.totalMinor) {
+          const updated = await tx.order.update({
             where: { id: linkedOrder.id },
-            data: { shippingAddressId: address.id },
+            data: {
+              shippingAddressId: address.id,
+              subtotalMinor: totals.subtotalMinor,
+              shippingMinor: totals.shippingMinor,
+              taxMinor: totals.taxMinor,
+              totalMinor: totals.totalMinor,
+              shippingRuleId: totals.shipping.ruleId,
+              payment: { update: { amountMinor: totals.totalMinor } },
+              shippingAddressSnapshot: {
+                fullName: address.fullName,
+                phone: address.phone,
+                line1: address.line1,
+                line2: address.line2,
+                city: address.city,
+                state: address.state,
+                postalCode: address.postalCode,
+                country: address.country,
+              },
+            },
             include: {
               payment: true,
               shipment: true,
@@ -255,11 +359,12 @@ export class CustomBuildService {
       }
     }
 
-    const amountMinor = request.priceMinor;
+    const totals = await this.checkoutQuote(userId, requestId, shippingAddressId, tx);
+    const amountMinor = totals.totalMinor;
     const idempotency = idempotencyKey?.trim() || undefined;
 
     if (idempotency) {
-      const existing = await this.prisma.order.findFirst({
+      const existing = await tx.order.findFirst({
         where: { userId, idempotencyKey: idempotency },
         include: {
           payment: true,
@@ -268,10 +373,18 @@ export class CustomBuildService {
           customRequest: true,
         },
       });
-      if (existing) return { requestId: existing.customRequest?.id ?? requestId, order: existing };
+      if (existing) {
+        if (existing.customRequest?.id !== requestId || existing.status !== "PENDING_PAYMENT") {
+          throw new ConflictException("This checkout key belongs to another or closed order. Refresh checkout before trying again.");
+        }
+        if (existing.shippingAddressId !== address.id || existing.totalMinor !== totals.totalMinor) {
+          throw new ConflictException("This checkout key has a different address or total. Refresh checkout before trying again.");
+        }
+        return { requestId, order: existing };
+      }
     }
 
-    const order = await this.prisma.order.create({
+    const order = await tx.order.create({
       data: {
         orderNumber: `ADV-${new Date().getFullYear()}-${randomBytes(4).toString("hex").toUpperCase()}`,
         idempotencyKey: idempotency ?? null,
@@ -279,12 +392,23 @@ export class CustomBuildService {
         userId,
         status: "PENDING_PAYMENT",
         currency: request.priceCurrency,
-        subtotalMinor: amountMinor,
+        subtotalMinor: totals.subtotalMinor,
         discountMinor: 0,
-        shippingMinor: 0,
-        taxMinor: 0,
-        totalMinor: amountMinor,
+        shippingMinor: totals.shippingMinor,
+        taxMinor: totals.taxMinor,
+        totalMinor: totals.totalMinor,
+        shippingRuleId: totals.shipping.ruleId,
         shippingAddressId: address.id,
+        shippingAddressSnapshot: {
+          fullName: address.fullName,
+          phone: address.phone,
+          line1: address.line1,
+          line2: address.line2,
+          city: address.city,
+          state: address.state,
+          postalCode: address.postalCode,
+          country: address.country,
+        },
         customRequest: { connect: { id: request.id } },
         payment: {
           create: {
@@ -304,7 +428,7 @@ export class CustomBuildService {
       },
     });
 
-    await this.prisma.customRequestQuote.upsert({
+    await tx.customRequestQuote.upsert({
       where: { customRequestId: request.id },
       create: {
         customRequestId: request.id,
@@ -318,14 +442,47 @@ export class CustomBuildService {
     });
 
     return { requestId: request.id, order };
+    }, { timeout: 15000 });
   }
 
   async create(userId: string, dto: CreateCustomRequestDto) {
+    const existing = await this.prisma.customRequest.findUnique({
+      where: { submissionKey: dto.submissionKey },
+      include: { media: true, quote: true, order: true },
+    });
+    if (existing) {
+      if (existing.userId !== userId) throw new ConflictException("Submission key is already in use");
+      return existing;
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true },
+      select: { id: true, name: true, phone: true },
     });
     if (!user) throw new NotFoundException("User not found");
+
+    const address = await this.prisma.address.findFirst({
+      where: { id: dto.shippingAddressId, userId },
+    });
+    if (!address) throw new NotFoundException("Delivery address not found");
+    if (!normalizeWhatsAppPhone(address.phone, address.country)) {
+      throw new BadRequestException("Enter a valid WhatsApp mobile number for the delivery address");
+    }
+    if (["IN", "INDIA"].includes(address.country.trim().toUpperCase()) && !/^\d{6}$/.test(address.postalCode.trim())) {
+      throw new BadRequestException("Enter a valid 6-digit delivery PIN code");
+    }
+
+    const shippingAddressSnapshot = {
+      addressId: address.id,
+      fullName: address.fullName,
+      phone: address.phone,
+      line1: address.line1,
+      line2: address.line2,
+      city: address.city,
+      state: address.state,
+      postalCode: address.postalCode,
+      country: address.country,
+    };
 
     const configured = await this.calculateConfiguredPrice(dto);
     const sizeLabel = `${dto.sizeCm} cm`;
@@ -340,59 +497,185 @@ export class CustomBuildService {
       `Size: ${sizeLabel}`,
     ].filter(Boolean).join("\n");
 
-    const request = await this.prisma.customRequest.create({
-      data: {
-        userId,
-        title: dto.title.trim(),
-        requirements,
-        dimensions: dto.dimensions?.trim() || sizeLabel,
-        preferredMaterial: dto.preferredMaterial?.trim() || null,
-        preferredScale: dto.preferredScale?.trim() || sizeLabel,
-        notes: dto.notes?.trim() || null,
-        category: dto.category,
-        bodyType: dto.bodyType ?? null,
-        headType: dto.headType ?? null,
-        subjectType: dto.subjectType ?? null,
-        personCount: dto.personCount ?? null,
-        petCount: dto.petCount ?? null,
-        sizeCm: dto.sizeCm,
-        priceMinor: configured.amountMinor,
-        priceCurrency: "INR",
-        pricedAt: new Date(),
-        referenceFileCount: 0,
-        configurationSnapshot: JSON.stringify(configured.breakdown),
-        status: "SUBMITTED",
-      },
-      include: { media: true, quote: true, order: true },
+    const pricedRequest = await this.prisma.$transaction(async (tx) => {
+      const request = await tx.customRequest.create({
+        data: {
+          userId,
+          submissionKey: dto.submissionKey,
+          title: dto.title.trim(),
+          requirements,
+          dimensions: dto.dimensions?.trim() || sizeLabel,
+          preferredMaterial: dto.preferredMaterial?.trim() || null,
+          preferredScale: dto.preferredScale?.trim() || sizeLabel,
+          notes: dto.notes?.trim() || null,
+          contactName: address.fullName || user.name,
+          contactPhone: address.phone || user.phone,
+          shippingAddressSnapshot,
+          category: dto.category,
+          bodyType: dto.bodyType ?? null,
+          headType: dto.headType ?? null,
+          subjectType: dto.subjectType ?? null,
+          personCount: dto.personCount ?? null,
+          petCount: dto.petCount ?? null,
+          sizeCm: dto.sizeCm,
+          priceMinor: configured.amountMinor,
+          priceCurrency: "INR",
+          pricedAt: new Date(),
+          referenceFileCount: 0,
+          configurationSnapshot: JSON.stringify(configured.breakdown),
+          status: "SUBMITTED",
+        },
+        include: { media: true, quote: true, order: true },
+      });
+  
+      await tx.customRequestQuote.upsert({
+        where: { customRequestId: request.id },
+        create: {
+          customRequestId: request.id,
+          currency: "INR",
+          amountMinor: configured.amountMinor,
+        },
+        update: {
+          currency: "INR",
+          amountMinor: configured.amountMinor,
+        },
+      });
+  
+      return tx.customRequest.findUniqueOrThrow({
+        where: { id: request.id },
+        include: { media: true, quote: true, order: true },
+      });
     });
 
-    await this.prisma.customRequestQuote.upsert({
-      where: { customRequestId: request.id },
-      create: {
-        customRequestId: request.id,
-        currency: "INR",
-        amountMinor: configured.amountMinor,
-      },
-      update: {
-        currency: "INR",
-        amountMinor: configured.amountMinor,
-      },
-    });
-
-    const pricedRequest = await this.prisma.customRequest.findUniqueOrThrow({
-      where: { id: request.id },
-      include: { media: true, quote: true, order: true },
-    });
-
-    await this.notifications.create(userId, {
-      type: NotificationType.CUSTOM_REQUEST_SUBMITTED,
-      title: "Custom build saved",
-      message: `Your custom build “${request.title}” is ready for payment.`,
-      entityType: "CUSTOM_REQUEST",
-      entityId: request.id,
-    });
+    // A notification outage must not turn an already-saved order into a 500,
+    // which encourages duplicate submissions on retry.
+    try {
+      await this.notifications.create(userId, {
+        type: NotificationType.CUSTOM_REQUEST_SUBMITTED,
+        title: "Custom request submitted",
+        message: `Your custom request “${pricedRequest.title}” is under review. We’ll contact you on WhatsApp before payment.`,
+        entityType: "CUSTOM_REQUEST",
+        entityId: pricedRequest.id,
+      });
+    } catch (error) {
+      console.error("Custom request saved but notification failed", { requestId: pricedRequest.id, error });
+    }
 
     return pricedRequest;
+  }
+
+  async confirmManualPayment(id: string, dto: ConfirmCustomPaymentDto) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "CustomRequest" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      if (locked.length === 0) throw new NotFoundException("Custom request not found");
+
+      const request = await tx.customRequest.findUnique({
+        where: { id },
+        include: { order: { include: { payment: true, shipment: true } } },
+      });
+      if (!request) throw new NotFoundException("Custom request not found");
+      if (request.status === "CANCELLED") {
+        throw new BadRequestException("Cancelled custom requests cannot be marked as paid");
+      }
+
+      if (request.order) {
+        const paid = request.order.payment;
+        if (
+          paid?.provider === "MANUAL" &&
+          paid.status === "CAPTURED" &&
+          paid.amountMinor === dto.amountMinor
+        ) {
+          return { request, order: request.order, alreadyConfirmed: true };
+        }
+        if (paid?.status === "CAPTURED" && paid.amountMinor !== dto.amountMinor) {
+          throw new ConflictException("Payment was already recorded with a different amount");
+        }
+        throw new ConflictException("This custom request already has an active order");
+      }
+
+      const snapshot = request.shippingAddressSnapshot;
+      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+        throw new BadRequestException("The custom request is missing a delivery address");
+      }
+      if (!request.contactPhone?.trim()) {
+        throw new BadRequestException("The custom request is missing a WhatsApp number");
+      }
+
+      const now = new Date();
+      const order = await tx.order.create({
+        data: {
+          orderNumber: `ADV-${now.getFullYear()}-${randomBytes(4).toString("hex").toUpperCase()}`,
+          checkoutSource: "CUSTOM",
+          userId: request.userId,
+          status: "CONFIRMED",
+          currency: "INR",
+          // The admin enters the final amount agreed with the customer on
+          // WhatsApp. It is the all-inclusive recorded total for this order.
+          subtotalMinor: dto.amountMinor,
+          discountMinor: 0,
+          shippingMinor: 0,
+          taxMinor: 0,
+          totalMinor: dto.amountMinor,
+          shippingAddressSnapshot: snapshot as Prisma.InputJsonValue,
+          whatsappPhone: request.contactPhone,
+          whatsappOptedInAt: now,
+          customRequest: { connect: { id: request.id } },
+          payment: {
+            create: {
+              provider: "MANUAL",
+              status: "CAPTURED",
+              amountMinor: dto.amountMinor,
+              currency: "INR",
+              method: "whatsapp",
+              methodDetail: dto.paymentReference?.trim() || null,
+              paidAt: now,
+            },
+          },
+          shipment: { create: { status: "PENDING" } },
+        },
+        include: { payment: true, shipment: true },
+      });
+
+      const updatedRequest = await tx.customRequest.update({
+        where: { id: request.id },
+        data: {
+          status: "IN_PRODUCTION",
+          priceMinor: dto.amountMinor,
+          priceCurrency: "INR",
+          pricedAt: now,
+        },
+      });
+      await tx.customRequestQuote.upsert({
+        where: { customRequestId: request.id },
+        create: { customRequestId: request.id, currency: "INR", amountMinor: dto.amountMinor },
+        update: { currency: "INR", amountMinor: dto.amountMinor },
+      });
+      await queueWhatsAppOrder(tx, order, "CONFIRMED");
+
+      return { request: updatedRequest, order, alreadyConfirmed: false };
+    }, { timeout: 15_000, maxWait: 5_000 });
+
+    if (!result.alreadyConfirmed) {
+      try {
+        await this.notifications.create(result.request.userId, {
+          type: NotificationType.ORDER_CONFIRMED,
+          title: "Custom payment confirmed",
+          message: `Payment for order ${result.order.orderNumber} has been recorded. Shipment tracking will appear after dispatch.`,
+          entityType: "ORDER",
+          entityId: result.order.id,
+        });
+      } catch (error) {
+        console.error("Custom payment saved but notification failed", {
+          requestId: id,
+          orderId: result.order.id,
+          error,
+        });
+      }
+    }
+
+    return result;
   }
 
 

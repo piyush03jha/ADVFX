@@ -7,29 +7,26 @@ import { IconArrowUpRight } from "@tabler/icons-react";
 import { Button } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
 import { ProductCard } from "@/components/home/ProductCard";
-import { mapCatalogProducts, type CatalogProduct, type StorefrontProduct } from "@/lib/catalog-api";
+import { fetchHomeFallback } from "@/lib/home-catalog";
+import { mapCatalogProducts, type CatalogProduct } from "@/lib/catalog-api";
 import Link from "next/link";
 
-export function BestSellers({ initialProducts = [] }: { initialProducts?: CatalogProduct[] }) {
+export function BestSellers({ initialProducts = [], catalogFact, catalogLoaded = false }: { initialProducts?: CatalogProduct[]; catalogFact?: string | null; catalogLoaded?: boolean }) {
   const shouldReduceMotion = useReducedMotion();
-  const [products, setProducts] = useState<StorefrontProduct[]>(() =>
-    mapCatalogProducts(initialProducts.filter((product) => product.status === "ACTIVE" && product.isBestseller)).slice(0, 4),
-  );
+  const [fallback, setFallback] = useState<CatalogProduct[]>([]);
+  const source = catalogLoaded || initialProducts.length ? initialProducts : fallback;
+  const products = mapCatalogProducts(source.filter(p => p.status === "ACTIVE" && p.isBestseller).slice(0, 4));
 
   useEffect(() => {
-    if (initialProducts.length > 0) return;
+    if (catalogLoaded || initialProducts.length > 0) return;
     let cancelled = false;
-    fetch("/api/products")
-      .then(async (response) => {
-        if (!response.ok) throw new Error("catalog");
-        return (await response.json()) as CatalogProduct[];
-      })
+    fetchHomeFallback()
       .then((data) => {
-        if (!cancelled) setProducts(mapCatalogProducts(data.filter((product) => product.status === "ACTIVE" && product.isBestseller)).slice(0, 4));
+        if (!cancelled) setFallback(data);
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [initialProducts.length]);
+  }, [initialProducts.length, catalogLoaded]);
 
   const initial = shouldReduceMotion ? false : { opacity: 0, y: 20 };
   const visible = shouldReduceMotion ? undefined : { opacity: 1, y: 0 };
@@ -42,10 +39,10 @@ export function BestSellers({ initialProducts = [] }: { initialProducts?: Catalo
           <div>
             <p className="mb-1.5 text-[9px] font-medium uppercase tracking-[0.24em] text-primary sm:mb-2 sm:text-[10px]">Popular right now</p>
             <h2 className="text-2xl font-semibold tracking-[-0.045em] text-foreground sm:text-4xl lg:text-5xl">Best Sellers</h2>
-            <p className="mt-2 max-w-xl text-xs leading-5 text-muted sm:mt-3 sm:text-sm sm:leading-6">Discover physical 3D printed anime figures, miniatures and collectibles, made for display and delivered across India.</p>
+            <p className="mt-2 max-w-xl text-xs leading-5 text-muted sm:mt-3 sm:text-sm sm:leading-6">Discover physical 3D printed anime figures, miniatures and collectibles, made for display and delivered across India.{catalogFact ? ` ${catalogFact}` : ""}</p>
           </div>
           <Button href="/shop" variant="ghost" size="sm" className="group hidden sm:inline-flex">
-            Explore All Models
+            See all best sellers
             <IconArrowUpRight size={16} stroke={1.8} className="transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
           </Button>
         </motion.div>
@@ -70,7 +67,7 @@ export function BestSellers({ initialProducts = [] }: { initialProducts?: Catalo
         )}
 
         <div className="mt-6 flex justify-center sm:hidden">
-          <Button href="/shop" variant="outline" size="sm">Explore All Models</Button>
+          <Button href="/shop" variant="outline" size="sm">Shop all 3D printed models</Button>
         </div>
       </Container>
     </section>

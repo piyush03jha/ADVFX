@@ -46,6 +46,7 @@ type Job = {
   maxAttempts: number;
   originalSize: string | null;
   convertedSize: string | null;
+  convertedStorageKey?: string | null;
   outputSize: string | null;
   targetProductId: string | null;
   publishedFileId: string | null;
@@ -57,7 +58,7 @@ type Job = {
   publishedAt: string | null;
 };
 
-const ACCEPT = ".abc,.usd,.usda,.usdc,.usdz,.svg,.pdf,.obj,.ply,.stl,.bvh,.fbx,.glb,.gltf,.zip";
+const ACCEPT = ".abc,.usd,.usda,.usdc,.usdz,.svg,.pdf,.obj,.ply,.stl,.3mf,.bvh,.fbx,.glb,.gltf,.zip";
 const FORMATS = [
   "Alembic (.abc)",
   "Universal Scene Description (.usd*)",
@@ -66,6 +67,7 @@ const FORMATS = [
   "Wavefront (.obj)",
   "Stanford PLY (.ply)",
   "STL (.stl)",
+  "3MF (.3mf)",
   "Motion Capture (.bvh)",
   "FBX (.fbx)",
   "glTF 2.0 (.glb/.gltf)",
@@ -343,8 +345,8 @@ export default function ThreeDConversionPage() {
               onChange={(event) => setPreset(event.target.value as "BALANCED" | "SMALLEST")}
               className="mt-2 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
             >
-              <option value="BALANCED">Balanced — preferred max ~8 MB</option>
-              <option value="SMALLEST">Smallest — stronger size reduction</option>
+              <option value="BALANCED">Balanced — preserve geometry</option>
+              <option value="SMALLEST">Smallest — optional geometry reduction</option>
             </select>
           </label>
         </div>
@@ -365,7 +367,7 @@ export default function ThreeDConversionPage() {
           </div>
           <h2 className="mt-5 text-lg font-semibold">Drop a 3D file here</h2>
           <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-muted">
-            Upload one source at a time. GLB inputs skip Blender and go directly through the web optimization pipeline. ZIP is a general 3D asset bundle: use it when a model needs companion files such as OBJ+MTL+textures, glTF+BIN+textures, FBX textures, or USD references. The archive must contain exactly one primary model/scene file; its relative folder structure is preserved.
+            No fixed upload or output size target; very complex models remain subject to worker resources. Upload one source at a time. GLB inputs skip Blender and go directly through the web optimization pipeline. ZIP is a general 3D asset bundle: use it when a model needs companion files such as OBJ+MTL+textures, glTF+BIN+textures, FBX textures, or USD references. The archive must contain exactly one primary model/scene file; its relative folder structure is preserved.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             {FORMATS.map((format) => (
@@ -380,7 +382,7 @@ export default function ThreeDConversionPage() {
           </ul>
           <AdminButton className="mt-7" variant="primary" onClick={() => inputRef.current?.click()} disabled={uploading}>
             <IconUpload size={16} />
-            {uploading ? "Uploading " + progress + "%" : "Choose file"}
+            {uploading ? (progress === 100 ? "Finalizing upload…" : "Uploading " + progress + "%") : "Choose file"}
           </AdminButton>
           {uploading ? (
             <div className="mx-auto mt-5 h-1.5 max-w-md overflow-hidden rounded-full bg-border">
@@ -471,14 +473,16 @@ export default function ThreeDConversionPage() {
                     {job.status === "COMPLETED" && job.stage === "READY" ? (
                       <>
                         <AdminButton onClick={() => void rerun(job.id)} disabled={busy === job.id}>
-                          <IconRefresh size={15} /> Re-run {preset === "SMALLEST" ? "Smallest" : "Balanced"}
+                          <IconRefresh size={15} /> Re-optimize {preset === "SMALLEST" ? "Smallest" : "Balanced"}
                         </AdminButton>
                         <AdminButton variant="primary" onClick={() => download(job.id, "optimized")}>
                           <IconDownload size={15} /> Web-optimized GLB
                         </AdminButton>
-                        <AdminButton onClick={() => download(job.id, "converted")}>
-                          <IconDownload size={15} /> Converted GLB
-                        </AdminButton>
+                        {job.convertedStorageKey && (
+                          <AdminButton onClick={() => download(job.id, "converted")}>
+                            <IconDownload size={15} /> Converted GLB
+                          </AdminButton>
+                        )}
                         {!job.targetProductId ? (
                           <AdminButton
                             onClick={() => void openAttach(job.id)}

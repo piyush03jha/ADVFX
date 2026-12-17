@@ -109,6 +109,13 @@ export class RazorpayService {
         status: string;
         amount: number;
         currency: string;
+        amount_refunded?: number;
+        refund_status?: string;
+        method?: string;
+        card?: { network?: string; last4?: string };
+        vpa?: string;
+        bank?: string;
+        wallet?: string;
       };
     } catch (error) {
       const message =

@@ -9,12 +9,16 @@ import {
 } from "react";
 
 import { Container } from "@/components/ui/Container";
+import { Button } from "@/components/ui/Button";
+import { HOME_H1 } from "@/lib/site";
+import { HOME_OPENING_ANSWER } from "@/lib/aeo-content.mjs";
 import { assetUrl } from "@/lib/catalog-api";
 import { loadModelBuffer } from "@/lib/model-loader";
 import { HERO_MODEL_ROTATION_MS } from "@/config/hero-motion";
 import type { HeroProduct } from "@/config/hero-products";
 
 import { HeroContent } from "./HeroContent";
+import { useIntroDone } from "@/lib/introGate";
 import { HeroPagination } from "./HeroPagination";
 import { HeroProductStage } from "./HeroProductStage";
 
@@ -37,15 +41,17 @@ export function Hero() {
   // Defer the heavy R3F/Three.js viewer and its GLB download until the browser
   // has had a chance to paint the page. This keeps the hero's text and controls
   // responsive on low-end phones while preserving the same 3D experience.
+  // Optional logo replay and hero model downloads never compete for the first paint.
+  const introDone = useIntroDone();
   useEffect(() => {
-    let timeoutId: number | undefined;
+    if (!introDone) return;
     let idleId: number | undefined;
     const enableModel = () => {
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       setCanLoadHeroModel(true);
     };
 
-    timeoutId = window.setTimeout(enableModel, 2200);
+    const timeoutId = window.setTimeout(enableModel, 2200);
     if ("requestIdleCallback" in window) {
       idleId = window.requestIdleCallback(enableModel, { timeout: 2200 });
     }
@@ -56,7 +62,7 @@ export function Hero() {
         window.cancelIdleCallback(idleId);
       }
     };
-  }, []);
+  }, [introDone]);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,50 +137,19 @@ export function Hero() {
     return promise;
   }, [heroProducts]);
 
-  // Give the visible model download priority. Only after the active GLB is
-  // completely available do we spend bandwidth preloading the next model.
-  // This prevents two large GLBs from competing for the same connection and
-  // prevents a rotation from ever advancing to a partially downloaded model.
+  // Only fetch the visible model after first paint. The rotation scheduler
+  // fetches the next candidate on demand; never saturate the initial connection.
   useEffect(() => {
     if (!canLoadHeroModel || !heroProducts.length) return;
-
     let cancelled = false;
     const currentIndex = activeIndex;
-
-    const keep = new Set<string>();
-    for (const index of [currentIndex, (currentIndex + 1) % heroProducts.length]) {
-      const modelUrl = heroProducts[index]?.model?.trim();
-      if (modelUrl) keep.add(modelUrl);
-    }
-
-    preloadAbortRef.current.forEach((controller, modelUrl) => {
-      if (keep.has(modelUrl)) return;
-      controller.abort();
-      preloadAbortRef.current.delete(modelUrl);
-      preloadPromisesRef.current.delete(modelUrl);
+    void preloadModel(currentIndex).then(() => {
+      if (!cancelled) setActiveModelReady(true);
+    }).catch(() => {
+      if (!cancelled) setActiveModelReady(false);
     });
-
-    void preloadModel(currentIndex)
-      .then(() => {
-        if (cancelled || currentIndex !== activeIndex) return;
-
-        setActiveModelReady(true);
-
-        if (heroProducts.length > 1) {
-          const nextIndex = (currentIndex + 1) % heroProducts.length;
-          void preloadModel(nextIndex).catch(() => undefined);
-        }
-      })
-      .catch(() => {
-        if (!cancelled && currentIndex === activeIndex) {
-          setActiveModelReady(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeIndex, canLoadHeroModel, heroProducts, preloadModel]);
+    return () => { cancelled = true; };
+  }, [canLoadHeroModel, activeIndex, heroProducts, preloadModel]);
 
   useEffect(() => {
     const controllers = preloadAbortRef.current;
@@ -300,11 +275,12 @@ export function Hero() {
               Voxel3D · Made to order
             </p>
             <h1 className="mt-4 text-3xl font-semibold leading-tight tracking-[-0.045em] text-foreground sm:text-5xl">
-              3D Printed Anime Figures &amp; Collectibles in India
+              {HOME_H1}
             </h1>
-            <p className="mx-auto mt-4 max-w-xl text-sm leading-6 text-muted sm:text-base sm:leading-7 lg:mx-0">
-              Shop physical 3D printed anime figures, miniatures and collectibles in India, or request a custom piece made from your reference images and dimensions.
+            <p className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-muted sm:text-base sm:leading-7 lg:mx-0">
+              {HOME_OPENING_ANSWER}
             </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3 lg:justify-start"><Button href="/shop">Shop models</Button><Button href="/custom" variant="outline">Build a custom model</Button></div>
             <p role="status" aria-live="polite" className="mt-5 text-[10px] uppercase tracking-[0.18em] text-muted">
               Loading featured models…
             </p>
@@ -327,9 +303,10 @@ export function Hero() {
               Premium 3D Collection
             </p>
             <h1 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">
-              Explore our collection
+              {HOME_H1}
             </h1>
             <p className="mt-4 text-sm leading-6 text-muted">{message}</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3"><Button href="/shop">Shop models</Button><Button href="/custom" variant="outline">Custom models</Button></div>
             {hasError && (
               <p className="mt-2 text-xs text-muted">
                 The storefront will use featured catalog products as soon as
@@ -345,7 +322,7 @@ export function Hero() {
   const activeProduct = heroProducts[activeIndex] ?? heroProducts[0];
 
   return (
-    <section className="relative isolate min-h-[580px] overflow-hidden pb-6 sm:min-h-[720px] lg:min-h-[calc(100svh-5rem)] lg:pb-0">
+    <section className="relative isolate min-h-[580px] overflow-hidden pb-6 sm:min-h-[720px] lg:min-h-[calc(90svh-5rem)] lg:pb-0">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_55%_25%,rgba(139,92,246,0.13),transparent_35%),linear-gradient(180deg,rgba(255,255,255,0.025),transparent_48%)] lg:bg-[radial-gradient(circle_at_60%_40%,rgba(139,92,246,0.14),transparent_40%),linear-gradient(180deg,rgba(255,255,255,0.025),transparent_48%)]"
@@ -356,8 +333,8 @@ export function Hero() {
         className="pointer-events-none absolute -z-10 left-1/2 top-[5rem] h-[300px] w-[300px] -translate-x-1/2 rounded-full bg-primary/[0.075] blur-[100px] lg:right-[-12%] lg:left-auto lg:top-[18%] lg:h-[70%] lg:w-[58%] lg:translate-x-0 lg:bg-primary/[0.035] lg:blur-[120px]"
       />
 
-      <Container className="relative min-h-[580px] py-0 sm:min-h-[720px] lg:min-h-[calc(100svh-5rem)] lg:py-8 xl:py-10">
-        <div         className="absolute left-1/2 top-[3.25rem] z-10 h-[340px] w-[calc(100vw-0.5rem)] max-w-[500px] -translate-x-1/2 sm:top-[3.5rem] sm:h-[430px] sm:w-[min(96vw,600px)] lg:right-[-8%] lg:left-auto lg:top-1/2 lg:h-[min(82vw,780px)] lg:w-[min(72vw,820px)] lg:-translate-x-0 lg:-translate-y-1/2 xl:right-[-5%] xl:h-[min(88vh,820px)] xl:w-[min(64vw,900px)]">
+      <Container className="relative min-h-[580px] py-0 sm:min-h-[720px] lg:min-h-[calc(90svh-5rem)] lg:py-8 xl:py-10">
+        <div         className="absolute left-1/2 top-[3.25rem] z-10 h-[340px] w-[calc(100vw-0.5rem)] max-w-[500px] -translate-x-1/2 sm:top-[3.5rem] sm:h-[430px] sm:w-[min(96vw,600px)] lg:right-[-8%] lg:left-auto lg:top-[calc(50%-3rem)] lg:h-[min(82vw,780px)] lg:w-[min(72vw,820px)] lg:-translate-x-6 lg:-translate-y-1/2 xl:right-[-5%] xl:h-[min(88vh,820px)] xl:w-[min(64vw,900px)]">
           {canLoadHeroModel && (
             <HeroProductStage
               products={heroProducts}
@@ -367,7 +344,7 @@ export function Hero() {
           )}
         </div>
 
-        <div         className="relative z-30 flex min-h-[520px] items-start pt-[380px] sm:min-h-[720px] sm:pt-[485px] lg:min-h-[calc(100svh-5rem)] lg:w-[52%] lg:items-center lg:pt-0">
+        <div         className="relative z-30 flex min-h-[520px] items-start pt-[380px] sm:min-h-[720px] sm:pt-[485px] lg:min-h-[calc(90svh-5rem)] lg:w-[52%] lg:items-center lg:pt-20">
           <HeroContent product={activeProduct} />
         </div>
 

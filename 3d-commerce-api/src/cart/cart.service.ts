@@ -28,26 +28,30 @@ export class CartService {
 
     const product = await this.prisma.product.findFirst({
       where: { id: productId, status: 'ACTIVE' },
-      include: { inventory: true },
+      include: { category: { include: { parent: { select: { ordersEnabled: true } } } } },
     });
 
     if (!product) {
       throw new NotFoundException('Product is not available');
     }
 
-    const inventory = variant ?? product.inventory;
-    if (inventory?.trackStock && !inventory.allowBackorder) {
-      const existing = await this.prisma.cartItem.findUnique({
-        where: { cartId_productId_variantKey: { cartId: (await this.getOrCreate(userId)).id, productId, variantKey: variantId ?? '__base__' } },
-      });
-      const available = Math.max(0, inventory.stock - inventory.reserved);
-      const nextQuantity = (existing?.quantity ?? 0) + quantity;
-      if (nextQuantity > available) {
-        throw new BadRequestException('Requested quantity exceeds available stock');
-      }
+    if (product.ordersEnabled === false || product.category?.ordersEnabled === false || product.category?.parent?.ordersEnabled === false) {
+      throw new BadRequestException('This product is temporarily unavailable for ordering.');
+    }
+
+    if (variantId && product.hasSizes === false) {
+      throw new BadRequestException('This product is not sold in sizes.');
     }
 
     const cart = await this.getOrCreate(userId);
+    const existing = await this.prisma.cartItem.findUnique({
+      where: { cartId_productId_variantKey: { cartId: cart.id, productId, variantKey: variantId ?? '__base__' } },
+    });
+    const nextQuantity = (existing?.quantity ?? 0) + quantity;
+    if (nextQuantity > 99) {
+      throw new BadRequestException('A cart line cannot exceed 99 units');
+    }
+
     await this.prisma.cartItem.upsert({
       where: { cartId_productId_variantKey: { cartId: cart.id, productId, variantKey: variantId ?? '__base__' } },
       create: { cartId: cart.id, productId, variantId: variantId ?? null, variantKey: variantId ?? '__base__', quantity },
@@ -70,18 +74,15 @@ export class CartService {
     const cart = await this.getOrCreate(userId);
     const item = await this.prisma.cartItem.findUnique({
       where: { cartId_productId_variantKey: { cartId: cart.id, productId, variantKey: variantId ?? '__base__' } },
-      include: { product: { include: { inventory: true } }, variant: { include: { price: true } } },
+      include: { product: { include: { category: { include: { parent: { select: { ordersEnabled: true } } } } } }, variant: { include: { price: true } } },
     });
 
     if (!item) throw new NotFoundException('Cart item not found');
 
-    const inventory = item.variant ?? item.product.inventory;
-    if (
-      inventory?.trackStock &&
-      !inventory.allowBackorder &&
-      quantity > Math.max(0, inventory.stock - inventory.reserved)
-    ) {
-      throw new BadRequestException('Requested quantity exceeds available stock');
+    // A paused product may be reduced or removed, but its quantity cannot grow.
+    const paused = item.product.ordersEnabled === false || item.product.category?.ordersEnabled === false || item.product.category?.parent?.ordersEnabled === false;
+    if (paused && quantity > item.quantity) {
+      throw new BadRequestException('This product is temporarily unavailable for ordering.');
     }
 
     if (quantity <= 0) {
@@ -125,10 +126,11 @@ export class CartService {
           },
           product: {
             include: {
-              category: true,
-              inventory: true,
+              // parent.ordersEnabled lets the storefront flag items whose whole
+              // top-level category has been paused by the admin.
+              category: { include: { parent: { select: { ordersEnabled: true } } } },
               prices: {
-                where: { isActive: true },
+                where: { isActive: true, countryCode: null },
                 orderBy: { createdAt: 'desc' as const },
               },
               media: {

@@ -1,9 +1,11 @@
 import {
+  BadGatewayException,
   BadRequestException,
   Controller,
+  HttpException,
+  Logger,
   Delete,
   Get,
-  NotFoundException,
   Param,
   Post,
   Res,
@@ -39,6 +41,8 @@ interface MultipartPart {
 @UseGuards(AuthGuard, AdminGuard)
 @Controller("products/:productId/files")
 export class ProductFilesController {
+  private readonly logger = new Logger(ProductFilesController.name);
+
   constructor(
     private readonly productFilesService: ProductFilesService,
     private readonly storage: StorageService,
@@ -164,10 +168,16 @@ export class ProductFilesController {
         disposition:
           `attachment; filename="${encodeURIComponent(safeName)}"`,
       });
-    } catch {
-      throw new NotFoundException(
-        "Stored file could not be found",
+    } catch (error) {
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        throw error;
+      }
+
+      this.logger.error(
+        `Storage read failed for product file ${file.id}`,
+        error instanceof Error ? error.stack : String(error),
       );
+      throw new BadGatewayException("Storage is unavailable");
     }
   }
 

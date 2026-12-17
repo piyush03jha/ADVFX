@@ -9,12 +9,11 @@ import {
   useState,
 } from "react";
 
-import type { StorefrontProduct as Product } from "@/lib/catalog-api";
-import type { StorefrontVariant } from "@/lib/catalog-api";
+import { mapCatalogProduct, type CatalogProduct, type StorefrontProduct as Product, type StorefrontVariant } from "@/lib/catalog-api";
 import { useAuth } from "@/context/AuthContext";
 import { resolveMediaUrl } from "@/lib/media-url";
 
-export type CartSize = string;
+type CartSize = string;
 
 export interface CartProduct {
   id: string;
@@ -29,6 +28,8 @@ export interface CartProduct {
   badge?: string;
   discount?: string;
   model?: string;
+  /** false when the admin has paused orders for this product or its category. Undefined = orderable. */
+  ordersEnabled?: boolean;
 }
 
 export interface CartItem {
@@ -41,11 +42,18 @@ export interface CartItem {
   quantity: number;
 }
 
-export interface BackendCartProduct {
+interface BackendCartProduct {
   id: string;
   name: string;
   slug?: string;
-  category?: { id: string; name: string; slug: string } | null;
+  ordersEnabled?: boolean;
+  category?: {
+    id: string;
+    name: string;
+    slug: string;
+    ordersEnabled?: boolean;
+    parent?: { ordersEnabled?: boolean } | null;
+  } | null;
   prices?: Array<{
     id: string;
     currency: string;
@@ -63,7 +71,7 @@ export interface BackendCartProduct {
   }>;
 }
 
-export interface BackendCartVariant {
+interface BackendCartVariant {
   id: string;
   name: string;
   size?: string | null;
@@ -77,7 +85,7 @@ export interface BackendCartVariant {
   } | null;
 }
 
-export interface BackendCartItem {
+interface BackendCartItem {
   id: string;
   productId: string;
   variantId?: string | null;
@@ -86,7 +94,7 @@ export interface BackendCartItem {
   product: BackendCartProduct;
 }
 
-export interface BackendCart {
+interface BackendCart {
   id: string;
   items: BackendCartItem[];
 }
@@ -94,7 +102,10 @@ export interface BackendCart {
 interface CartContextValue {
   items: CartItem[];
   itemCount: number;
+  /** Total of items that can currently be ordered (paused items are excluded). */
   subtotal: number;
+  /** True when the cart holds at least one product the admin has paused orders for. */
+  hasUnavailableItems: boolean;
   addItem: (
     product: Product | CartProduct,
     variantOrSize?: StorefrontVariant | CartSize | null,
@@ -241,6 +252,10 @@ function mapBackendCartItem(item: BackendCartItem): CartItem {
     rating: 0,
     reviewCount: 0,
     model: normalizeBackendModel(item.product),
+    ordersEnabled:
+      item.product.ordersEnabled !== false &&
+      item.product.category?.ordersEnabled !== false &&
+      item.product.category?.parent?.ordersEnabled !== false,
     discount:
       compareAt !== undefined && compareAt > amount
         ? Math.round(((compareAt - amount) / compareAt) * 100) + "% OFF"
@@ -380,9 +395,41 @@ export function CartProvider({
       }
 
       const guestItems = getLocalGuestCart();
+      const productIds = [...new Set(guestItems.map((item) => item.product.id))];
+      const refreshedProducts = new Map<string, Product>();
+      await Promise.all(productIds.map(async (productId) => {
+        try {
+          const response = await fetch("/api/products/" + encodeURIComponent(productId), { cache: "no-store" });
+          if (!response.ok) return;
+          const catalogProduct = await response.json() as CatalogProduct;
+          refreshedProducts.set(productId, mapCatalogProduct(catalogProduct));
+        } catch {
+          // Preserve the last known guest-cart price during a transient catalog outage.
+        }
+      }));
+      const refreshedItems = guestItems.map((item) => {
+        const currentProduct = refreshedProducts.get(item.product.id);
+        if (!currentProduct) return item;
+        const currentVariant = currentProduct.variants.find((variant) => variant.id === item.variantId);
+        return {
+          ...item,
+          product: {
+            ...item.product,
+            name: currentProduct.name,
+            category: currentProduct.category,
+            price: currentVariant?.price ?? currentProduct.price,
+            oldPrice: currentVariant?.oldPrice ?? currentProduct.oldPrice,
+            image: currentProduct.image,
+            model: currentProduct.model,
+          },
+          variantName: currentVariant?.name ?? item.variantName,
+          variantSize: currentVariant?.size ?? item.variantSize,
+        };
+      });
+      setLocalGuestCart(refreshedItems);
 
       setItems(
-        guestItems.map((item) => ({
+        refreshedItems.map((item) => ({
           key: getItemKey(item.product.id, item.variantId, item.size),
           product: item.product,
           variantId: item.variantId,
@@ -695,9 +742,17 @@ export function CartProvider({
   const subtotal = useMemo(
     () =>
       items.reduce(
-        (total, item) => total + item.product.price * item.quantity,
+        (total, item) =>
+          item.product.ordersEnabled === false
+            ? total
+            : total + item.product.price * item.quantity,
         0,
       ),
+    [items],
+  );
+
+  const hasUnavailableItems = useMemo(
+    () => items.some((item) => item.product.ordersEnabled === false),
     [items],
   );
 
@@ -706,6 +761,7 @@ export function CartProvider({
       items,
       itemCount,
       subtotal,
+      hasUnavailableItems,
       addItem,
       removeItem,
       incrementItem,
@@ -722,6 +778,7 @@ export function CartProvider({
       items,
       itemCount,
       subtotal,
+      hasUnavailableItems,
       addItem,
       removeItem,
       incrementItem,

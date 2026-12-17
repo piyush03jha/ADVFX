@@ -4,6 +4,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
 import {
   createHmac,
   randomBytes,
@@ -35,7 +36,10 @@ type TurnstileVerifyResponse = {
 @Injectable()
 export class AuthCaptchaService {
   private readonly logger = new Logger(AuthCaptchaService.name);
-  private readonly usedNonces = new Set<string>();
+  private readonly usedNonces = new Map<string, number>();
+  private verificationCount = 0;
+
+  constructor(private readonly prisma: PrismaService) {}
 
   issue(purpose: string) {
     if (!PURPOSES.has(purpose)) {
@@ -76,10 +80,13 @@ export class AuthCaptchaService {
       await this.verifyTurnstile(token, purpose);
       return;
     }
-    this.verify(token, answer ?? '', purpose);
+    await this.verify(token, answer ?? '', purpose);
   }
 
   private provider(): 'math' | 'turnstile' {
+    // The math challenge is visible in the API response and is not a production
+    // bot barrier. Production must fail closed unless Turnstile is configured.
+    if (process.env.NODE_ENV === 'production') return 'turnstile';
     return process.env.AUTH_CAPTCHA_PROVIDER?.trim().toLowerCase() === 'turnstile'
       ? 'turnstile'
       : 'math';
@@ -124,14 +131,10 @@ export class AuthCaptchaService {
     }
   }
 
-  verify(token: string, answer: string, purpose: CaptchaPurpose) {
+  async verify(token: string, answer: string, purpose: CaptchaPurpose): Promise<void> {
     const payload = this.decode(token);
     if (!payload || payload.purpose !== purpose || payload.expiresAt <= Date.now()) {
       throw new BadRequestException('CAPTCHA has expired. Please try again.');
-    }
-
-    if (this.usedNonces.has(payload.nonce)) {
-      throw new BadRequestException('CAPTCHA has already been used. Please try again.');
     }
 
     if (!/^\d{1,2}$/.test(answer)) {
@@ -148,11 +151,48 @@ export class AuthCaptchaService {
       throw new BadRequestException('Incorrect CAPTCHA answer.');
     }
 
-    this.usedNonces.add(payload.nonce);
-    if (this.usedNonces.size > 10_000) {
-      for (const nonce of this.usedNonces) {
-        if (this.usedNonces.size <= 5_000) break;
-        this.usedNonces.delete(nonce);
+    if (process.env.DISTRIBUTED_CAPTCHA_REPLAY_ENABLED === 'true') {
+      // PostgreSQL's primary key makes replay detection atomic across all API
+      // replicas. Fail closed if the configured shared store cannot be reached.
+      let inserted: { count: number };
+      try {
+        inserted = await this.prisma.authCaptchaNonce.createMany({
+          data: [{ nonce: payload.nonce, expiresAt: new Date(payload.expiresAt) }],
+          skipDuplicates: true,
+        });
+      } catch (error) {
+        this.logger.error(`CAPTCHA replay store unavailable: ${String(error)}`);
+        throw new ServiceUnavailableException('Security check is unavailable. Please try again.');
+      }
+
+      if (inserted.count !== 1) {
+        throw new BadRequestException('CAPTCHA has already been used. Please try again.');
+      }
+
+      // Expired markers no longer contribute to replay protection; periodically
+      // prune them without making successful verification depend on cleanup.
+      this.verificationCount += 1;
+      if (this.verificationCount % 128 === 0) {
+        void this.prisma.authCaptchaNonce.deleteMany({
+          where: { expiresAt: { lte: new Date() } },
+        }).catch((error) => {
+          this.logger.warn(`Unable to prune expired CAPTCHA markers: ${String(error)}`);
+        });
+      }
+    } else {
+      // Compatibility mode during migration rollout. Enable distributed replay
+      // protection only after AuthCaptchaNonce has been created in PostgreSQL.
+      const usedUntil = this.usedNonces.get(payload.nonce);
+      if (usedUntil !== undefined && usedUntil > Date.now()) {
+        throw new BadRequestException('CAPTCHA has already been used. Please try again.');
+      }
+      this.usedNonces.set(payload.nonce, payload.expiresAt);
+      this.verificationCount += 1;
+      if (this.verificationCount % 128 === 0) {
+        const now = Date.now();
+        for (const [nonce, expiresAt] of this.usedNonces) {
+          if (expiresAt <= now) this.usedNonces.delete(nonce);
+        }
       }
     }
   }

@@ -10,12 +10,14 @@ import {
 } from "react";
 
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Environment, Html, useGLTF } from "@react-three/drei";
+import { AdaptiveDpr, Environment, Html, Lightformer, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
 import { HERO_MODEL_ROTATION_MS } from "@/config/hero-motion";
 import type { HeroProduct } from "@/config/hero-products";
 import { useModelUrl } from "@/lib/useModelUrl";
+import "@/lib/gltf-decoders";
+
 
 const ENTER_DURATION = 0.85;
 const EXIT_DURATION = 0.7;
@@ -429,7 +431,7 @@ export function ProductViewer({
         className="relative z-10"
         frameloop={isOnScreen && isTabVisible ? "always" : "never"}
         camera={{ position: [0, 0.05, 9.8], fov: 34 }}
-        dpr={[1, 1.1]}
+        dpr={[1, 1.5]}
         gl={{
           alpha: true,
           antialias: false,
@@ -441,6 +443,7 @@ export function ProductViewer({
           gl.toneMappingExposure = 1.05;
         }}
       >
+        <AdaptiveDpr pixelated={false} />
         <ambientLight intensity={1.75} />
         <directionalLight position={[5, 7, 5]} intensity={2.1} />
         <directionalLight position={[-3, 2, -2]} intensity={0.55} />
@@ -451,7 +454,28 @@ export function ProductViewer({
           color="#8b5cf6"
         />
 
-        <Environment preset="studio" environmentIntensity={0.45} />
+        {/* Build the reflection environment locally; preset="studio" fetches an external HDR
+            that production CSP intentionally blocks. Keep resolution modest for mobile. */}
+        <Environment resolution={64} environmentIntensity={0.45}>
+          <Lightformer
+            form="rect"
+            intensity={2}
+            position={[0, 4, -4]}
+            scale={[8, 4, 1]}
+          />
+          <Lightformer
+            form="rect"
+            intensity={1.5}
+            position={[-4, 1, 2]}
+            scale={[4, 5, 1]}
+          />
+          <Lightformer
+            form="rect"
+            intensity={1.5}
+            position={[4, 1, 2]}
+            scale={[4, 5, 1]}
+          />
+        </Environment>
 
         {previousProduct && (
           <Suspense fallback={null}>

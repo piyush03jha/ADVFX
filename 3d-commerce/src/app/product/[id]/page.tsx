@@ -10,10 +10,8 @@ import { JsonLd } from "@/components/seo/JsonLd";
 import { buildBreadcrumbJsonLd, buildProductJsonLd, productImageUrls } from "@/lib/seo-product";
 import { absoluteUrl, NO_INDEX } from "@/lib/site";
 
-// Product pages are rendered on demand and revalidated in the background instead of
-// being forced dynamic, so repeat visits and prefetched navigations can reuse the
-// cached render. The admin catalog actions call revalidatePath for instant updates.
-export const revalidate = 60;
+// React cache deduplicates metadata and page reads within this request only.
+export const revalidate = 0;
 export const dynamicParams = true;
 
 interface ProductPageProps {
@@ -23,7 +21,7 @@ interface ProductPageProps {
 async function fetchProductReviewSummary(productId: string) {
   try {
     const response = await fetch(getBackendApiUrl(`products/${encodeURIComponent(productId)}/reviews`), {
-      next: { revalidate: 60 },
+      cache: "no-store",
     });
     if (!response.ok) return { rating: 0, reviewCount: 0 };
     const data = (await response.json()) as { summary?: { rating?: number; reviewCount?: number } };
@@ -47,7 +45,7 @@ async function fetchRelatedProducts(product: CatalogProduct): Promise<CatalogPro
 
   try {
     const response = await fetch(getBackendApiUrl("products/shop?" + params.toString()), {
-      next: { revalidate: 60 },
+      cache: "no-store",
     });
     if (!response.ok) return [];
     const data = (await response.json()) as { items?: CatalogProduct[] };
@@ -62,12 +60,12 @@ async function fetchRelatedProducts(product: CatalogProduct): Promise<CatalogPro
 const fetchProduct = cache(async (idOrSlug: string): Promise<CatalogProduct | null> => {
   const encoded = encodeURIComponent(idOrSlug);
   try {
-    const response = await fetch(getBackendApiUrl("products/slug/" + encoded), { next: { revalidate: 60 } });
+    const response = await fetch(getBackendApiUrl("products/slug/" + encoded), { cache: "no-store" });
     if (response.ok) return (await response.json()) as CatalogProduct;
   } catch {}
 
   try {
-    const response = await fetch(getBackendApiUrl("products/" + encoded), { next: { revalidate: 60 } });
+    const response = await fetch(getBackendApiUrl("products/" + encoded), { cache: "no-store" });
     if (!response.ok) return null;
     return (await response.json()) as CatalogProduct;
   } catch {
@@ -83,10 +81,11 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
   }
 
   const path = `/product/${product.slug}`;
-  const description = (product.seoDescription?.trim() || product.description?.trim() || "").replace(/\\s+/g, " ").slice(0, 160) || undefined;
+  const fallbackDescription = `Buy the ${product.name} 3D printed ${product.category?.name ? product.category.name.toLowerCase() + " " : ""}model from Voxel3D. Made to order and shipped across India.`;
+  const description = (product.seoDescription?.trim() || product.description?.trim() || fallbackDescription).replace(/\s+/g, " ").slice(0, 160);
   const seoTitle = product.seoTitle?.trim();
   const images = productImageUrls(product).slice(0, 4);
-  const title = seoTitle || `${product.name} — 3D Printed Figure`;
+  const title = seoTitle || `${product.name} — 3D Printed Model | Voxel3D`;
   const canonical = product.canonicalUrl?.trim() || absoluteUrl(path);
 
   return {

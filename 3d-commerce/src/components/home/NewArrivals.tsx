@@ -8,39 +8,28 @@ import { Container } from "@/components/ui/Container";
 import { Section } from "@/components/ui/Section";
 
 import { useEffect, useState } from "react";
-import { mapCatalogProducts, type CatalogProduct, type StorefrontProduct } from "@/lib/catalog-api";
+import { fetchHomeFallback } from "@/lib/home-catalog";
+import { mapCatalogProducts, type CatalogProduct } from "@/lib/catalog-api";
 import { ProductCard } from "./ProductCard";
 
-export function NewArrivals({ initialProducts = [] }: { initialProducts?: CatalogProduct[] }) {
+export function NewArrivals({ initialProducts = [], catalogLoaded = false }: { initialProducts?: CatalogProduct[]; catalogLoaded?: boolean }) {
   const shouldReduceMotion = useReducedMotion();
-  const [products, setProducts] = useState<StorefrontProduct[]>(() =>
-    mapCatalogProducts(initialProducts.filter((product) => product.status === "ACTIVE"))
-      .sort((a, b) => {
-        const left = a.createdAt ? Date.parse(a.createdAt) : 0;
-        const right = b.createdAt ? Date.parse(b.createdAt) : 0;
-        return right - left;
-      })
-      .slice(0, 4),
-  );
+  const [fallback, setFallback] = useState<CatalogProduct[]>([]);
+  const source = catalogLoaded || initialProducts.length ? initialProducts : fallback;
+  const products = mapCatalogProducts(source.filter(p => p.status === "ACTIVE")
+    .sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0))
+    .slice(0, 4));
 
   useEffect(() => {
-    if (initialProducts.length > 0) return;
+    if (catalogLoaded || initialProducts.length > 0) return;
     let cancelled = false;
-    fetch("/api/products")
-      .then(async (response) => {
-        if (!response.ok) throw new Error("catalog");
-        return (await response.json()) as CatalogProduct[];
-      })
+    fetchHomeFallback()
       .then((data) => {
-        if (!cancelled) setProducts(
-          mapCatalogProducts(data.filter((product) => product.status === "ACTIVE"))
-            .sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? ""))
-            .slice(0, 4),
-        );
+        if (!cancelled) setFallback(data);
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [initialProducts.length]);
+  }, [initialProducts.length, catalogLoaded]);
 
   const animationInitial = shouldReduceMotion ? false : { opacity: 0, y: 20 };
   const animationWhileInView = shouldReduceMotion ? undefined : { opacity: 1, y: 0 };
@@ -55,7 +44,7 @@ export function NewArrivals({ initialProducts = [] }: { initialProducts?: Catalo
           </div>
 
           <Button href="/shop" variant="ghost" size="sm" className="group hidden sm:inline-flex">
-            Explore All Models
+            See all new arrivals
             <IconArrowUpRight size={16} stroke={1.8} className="transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
           </Button>
         </motion.div>
@@ -79,7 +68,7 @@ export function NewArrivals({ initialProducts = [] }: { initialProducts?: Catalo
 
         <div className="mt-6 flex justify-center sm:hidden">
           <Button href="/shop" variant="outline" size="sm" className="group">
-            Explore All Models
+            Browse all new models
             <IconArrowUpRight size={15} stroke={1.8} className="transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
           </Button>
         </div>

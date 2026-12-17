@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import {
+  IconBell,
   IconCreditCard,
   IconHome,
   IconMapPin,
@@ -15,6 +16,7 @@ const links = [
   { label: "Overview", href: "/account", icon: IconHome },
   { label: "Orders", href: "/account/orders", icon: IconPackage },
   { label: "Custom requests", href: "/account/custom-requests", icon: IconPackage },
+  { label: "Notifications", href: "/account/notifications", icon: IconBell },
   { label: "Addresses", href: "/account/addresses", icon: IconMapPin },
   { label: "Payments", href: "/account/payments", icon: IconCreditCard },
   { label: "Settings", href: "/account/settings", icon: IconSettings },
@@ -70,13 +72,13 @@ export function AccountNav() {
               <Link
                 key={link.href}
                 href={link.href}
-                className={`flex shrink-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-[11px] uppercase tracking-[0.08em] transition-all ${
+                className={`flex min-h-11 shrink-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition-all ${
                   active
                     ? "border-primary/35 bg-[linear-gradient(135deg,rgb(from var(--primary) r g b / 0.16),rgb(from var(--primary) r g b / 0.05))] text-primary"
                     : "border-border bg-[linear-gradient(135deg,rgb(from var(--foreground) r g b / 0.035),rgb(from var(--primary) r g b / 0.025))] text-muted"
                 }`}
               >
-                <Icon size={13} />
+                <Icon size={16} />
                 {link.label}
               </Link>
             );

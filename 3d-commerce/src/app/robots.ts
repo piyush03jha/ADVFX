@@ -6,7 +6,8 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", "/api/assets/"],
+        // Keep normal page indexing; the /api disallow also covers stored assets.
+        allow: ["/"],
         disallow: [
           "/admin",
           "/api",

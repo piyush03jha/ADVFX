@@ -44,6 +44,8 @@ export class OrdersController {
         currency: dto.quotedCurrency,
       },
       dto.items,
+      dto.paymentProvider,
+      dto.whatsappOptIn,
     );
   }
 
@@ -57,6 +59,12 @@ export class OrdersController {
   @Get(':id')
   findOne(@Req() req: any, @Param('id') id: string) {
     return this.ordersService.findOne(req.user.id, id);
+  }
+
+  @UseGuards(CustomerAuthGuard)
+  @Post(':id/cancel')
+  cancelMine(@Req() req: any, @Param('id') id: string) {
+    return this.ordersService.cancelMine(req.user.id, id);
   }
 
   @UseGuards(CustomerAuthGuard)
@@ -107,7 +115,7 @@ export class OrdersController {
   @UseGuards(AuthGuard, AdminGuard)
   @Patch('admin/:id/status')
   updateStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto) {
-    return this.ordersService.updateStatus(id, dto.status);
+    return this.ordersService.updateStatus(id, dto.status, dto.codCollected === true);
   }
 
   @UseGuards(AuthGuard, AdminGuard)

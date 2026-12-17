@@ -10,6 +10,9 @@ import {
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import { access, mkdir, unlink, writeFile, readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
+import { tmpdir } from "node:os";
+import { ObjectDiskCache } from "./object-disk-cache";
+import { B2Inventory, isBackblazeEndpoint } from "./b2-inventory";
 import { Readable } from "node:stream";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import type { SaveProductFileOptions, StoredFile } from "./storage.types";
@@ -32,6 +35,13 @@ export class StorageService {
   private readonly accessKey = process.env.STORAGE_ACCESS_KEY_ID ?? "";
   private readonly secretKey = process.env.STORAGE_SECRET_ACCESS_KEY ?? "";
   private readonly region = process.env.STORAGE_REGION ?? "us-east-1";
+  // Local copy of objects read from remote storage, so repeat views do not re-download
+  // them (Backblaze B2 limits daily download bandwidth). ASSET_CACHE_MAX_MB=0 turns it off;
+  // point ASSET_CACHE_DIR at a persistent volume to keep it across restarts.
+  private readonly objectCache = new ObjectDiskCache(
+    join(process.env.ASSET_CACHE_DIR?.trim() || (process.env.RAILWAY_VOLUME_MOUNT_PATH ? join(process.env.RAILWAY_VOLUME_MOUNT_PATH, "asset-cache") : join(tmpdir(), "voxel3d-asset-cache")), createHash("sha256").update(this.endpoint + "\n" + this.bucket).digest("hex").slice(0, 24)),
+    this.provider === "s3" ? Math.max(0, Number(process.env.ASSET_CACHE_MAX_MB ?? 4096) || 0) * 1024 * 1024 : 0,
+  );
 
   constructor() {
     if (!["local", "s3"].includes(this.provider)) {
@@ -74,8 +84,7 @@ export class StorageService {
 
   /**
    * Store a worker-produced file without buffering it through the API.
-   * The worker may produce a large GLB on local disk; only the final
-   * object upload is buffered for S3-compatible providers.
+   * Large remote uploads use sequential bounded multipart reads, not a whole-file buffer.
    */
   async uploadFileFromPath(storageKey: string, sourcePath: string, contentType: string): Promise<number> {
     const normalizedKey = this.normalizeRemoteKey(storageKey);
@@ -90,14 +99,45 @@ export class StorageService {
       return info.size;
     }
 
-    const buffer = await readFile(sourcePath);
-    await this.putObject(normalizedKey, buffer, contentType, "private, max-age=0, no-cache");
-    const remoteSize = await this.getObjectSize(normalizedKey);
-    if (remoteSize !== buffer.length) {
-      await this.deleteObject(normalizedKey).catch(() => undefined);
-      throw new BadGatewayException(`Upload verification failed for ${normalizedKey}: sent ${buffer.length} bytes, storage has ${remoteSize}`);
+    const chunkSize = 8 * 1024 * 1024;
+    if (info.size <= chunkSize) {
+      await this.putObject(normalizedKey, await readFile(sourcePath), contentType, "private, max-age=0, no-cache");
+    } else {
+      const uploadId = await this.createMultipartUpload(normalizedKey, contentType);
+      const parts: MultipartUploadPart[] = [];
+      try {
+        const { open } = await import("node:fs/promises");
+        const file = await open(sourcePath, "r");
+        try {
+          for (let offset = 0, partNumber = 1; offset < info.size; offset += chunkSize, partNumber++) {
+            const length = Math.min(chunkSize, info.size - offset);
+            const bytes = Buffer.alloc(length);
+            let read = 0;
+            while (read < length) {
+              const result = await file.read(bytes, read, length - read, offset + read);
+              if (!result.bytesRead) throw new Error("Generated file changed during upload");
+              read += result.bytesRead;
+            }
+            const response = await fetch(this.presignMultipartPart(normalizedKey, uploadId, partNumber), {
+              method: "PUT", body: new Uint8Array(bytes),
+            });
+            const etag = response.headers.get("etag");
+            if (!response.ok || !etag) throw new BadGatewayException("Generated file multipart upload failed: " + response.status);
+            parts.push({ PartNumber: partNumber, ETag: etag });
+          }
+        } finally { await file.close(); }
+        await this.completeMultipartUpload(normalizedKey, uploadId, parts);
+      } catch (error) {
+        await this.abortMultipartUpload(normalizedKey, uploadId).catch(() => undefined);
+        throw error;
+      }
     }
-    return buffer.length;
+    const remoteSize = await this.getObjectSize(normalizedKey);
+    if (remoteSize !== info.size) {
+      await this.deleteObject(normalizedKey).catch(() => undefined);
+      throw new BadGatewayException(`Upload verification failed for ${normalizedKey}: sent ${info.size} bytes, storage has ${remoteSize}`);
+    }
+    return info.size;
   }
 
   async saveBundleFile(productId: string, bundleId: string, relativePath: string, buffer: Buffer): Promise<StoredFile> {
@@ -111,13 +151,13 @@ export class StorageService {
   }
 
 
-  async createMultipartUpload(storageKey: string): Promise<string> {
+  async createMultipartUpload(storageKey: string, contentType = "application/octet-stream"): Promise<string> {
     if (this.provider !== "s3") throw new BadRequestException("Multipart uploads require S3-compatible remote storage");
     const key = this.normalizeRemoteKey(storageKey);
     const url = this.multipartObjectUrl(key);
     const signed = this.signMultipartRequest("POST", url, createHash("sha256").update("").digest("hex"), {
       "cache-control": "private, max-age=0, no-cache",
-      "content-type": "application/octet-stream",
+      "content-type": contentType,
     }, { uploads: "" });
 
     const response = await fetch(url.toString() + "?uploads=", {
@@ -156,6 +196,7 @@ export class StorageService {
 
   async completeMultipartUpload(storageKey: string, uploadId: string, parts: MultipartUploadPart[]): Promise<void> {
     if (this.provider !== "s3") throw new BadRequestException("Multipart uploads require S3-compatible remote storage");
+    await this.objectCache.invalidate(this.normalizeRemoteKey(storageKey));
     const url = this.multipartObjectUrl(this.normalizeRemoteKey(storageKey));
     const xml = '<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>' +
       parts.map((part) => "<Part><PartNumber>" + part.PartNumber + "</PartNumber><ETag>" + this.escapeMultipartXml(part.ETag) + "</ETag></Part>").join("") +
@@ -239,13 +280,8 @@ export class StorageService {
     if (!response.body) throw new InternalServerErrorException("Unable to read stored file");
     const stream = Readable.fromWeb(response.body as any);
     const { createWriteStream } = await import("node:fs");
-    await new Promise<void>((resolvePromise, reject) => {
-      const output = createWriteStream(destination);
-      stream.pipe(output);
-      output.on("finish", () => resolvePromise());
-      output.on("error", reject);
-      stream.on("error", reject);
-    });
+    const { pipeline } = await import("node:stream/promises");
+    await pipeline(stream, createWriteStream(destination));
   }
 
   async openReadStream(storageKey: string): Promise<{ stream: Readable; size?: number }> {
@@ -258,6 +294,9 @@ export class StorageService {
       return { stream: createReadStream(path), size: info.size };
     }
 
+    const cached = await this.cachedObject(storageKey);
+    if (cached) return { stream: this.objectCache.readStream(cached), size: cached.size };
+
     const response = await this.requestObjectResponse("GET", storageKey);
     if (!response.body) throw new NotFoundException("Stored file not found");
     const len = response.headers.get("content-length");
@@ -265,6 +304,24 @@ export class StorageService {
       stream: Readable.fromWeb(response.body as any),
       size: len ? Number(len) : undefined,
     };
+  }
+
+  /** The object on local disk (downloaded once on first use), or null to read remote storage directly. */
+  private async cachedObject(storageKey: string) {
+    // Conversion paths can be overwritten by a separate worker. Cache only catalog asset namespaces.
+    if (!this.objectCache.enabled || !/^(products|categories|custom-build-categories|custom-build-options)\//.test(storageKey)) return null;
+    try {
+      return await this.objectCache.getOrFill(storageKey, async () => {
+        const response = await this.requestObjectResponse("GET", storageKey);
+        if (!response.body) throw new NotFoundException("Stored file not found");
+        const len = response.headers.get("content-length");
+        return { stream: Readable.fromWeb(response.body as any), size: len ? Number(len) : undefined };
+      });
+    } catch (error) {
+      // Real answers (404, 403, ...) are the same as a direct read would give.
+      if (error instanceof HttpException) throw error;
+      return null;
+    }
   }
 
   async getObjectSize(storageKey: string): Promise<number> {
@@ -319,24 +376,31 @@ export class StorageService {
       };
     }
 
-    const rangeHeader =
-      end === undefined ? `bytes=${start}-` : `bytes=${start}-${end}`;
-    let response: Response;
-    try {
-      response = await this.requestObjectResponse(
-        "GET",
-        storageKey,
-        { range: rangeHeader },
-      );
-    } catch (error) {
-      if (error instanceof InternalServerErrorException && /\(416\)/.test(error.message)) {
+    const cached = await this.cachedObject(storageKey);
+    if (cached) {
+      if (start >= cached.size) {
         throw new HttpException(
           { error: "Requested byte range is not satisfiable" },
           HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
         );
       }
-      throw error;
+      const boundedEnd = end === undefined ? cached.size - 1 : Math.min(end, cached.size - 1);
+      return {
+        stream: this.objectCache.readStream(cached, start, boundedEnd),
+        size: boundedEnd - start + 1,
+        totalSize: cached.size,
+        start,
+        end: boundedEnd,
+      };
     }
+
+    const rangeHeader =
+      end === undefined ? `bytes=${start}-` : `bytes=${start}-${end}`;
+    const response = await this.requestObjectResponse(
+      "GET",
+      storageKey,
+      { range: rangeHeader },
+    );
     if (!response.body) throw new NotFoundException("Stored file not found");
 
     const contentRange = response.headers.get("content-range") ?? "";
@@ -357,9 +421,7 @@ export class StorageService {
       return createReadStream(this.getAbsolutePath(storageKey));
     }
 
-    const response = await this.requestObjectResponse("GET", storageKey);
-    if (!response.body) throw new InternalServerErrorException("Stored file not found");
-    return Readable.fromWeb(response.body as any);
+    return (await this.openReadStream(storageKey)).stream;
   }
 
   async read(storageKey: string): Promise<Buffer> {
@@ -431,9 +493,26 @@ export class StorageService {
 
   async exists(storageKey: string): Promise<boolean> {
     if (this.provider === "local") {
-      try { await access(this.getAbsolutePath(storageKey)); return true; } catch { return false; }
+      try { await access(this.getAbsolutePath(storageKey)); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
     }
-    try { await this.requestObject("HEAD", storageKey); return true; } catch { return false; }
+    try { await this.requestObjectResponse("HEAD", storageKey); return true; }
+    catch (error) { if (error instanceof NotFoundException) return false; throw error; }
+  }
+
+  async getObjectSizes(keys: string[]): Promise<Map<string, number>> {
+    if (isBackblazeEndpoint(this.endpoint)) return (await B2Inventory.connect()).sizes(keys);
+    const result = new Map<string, number>();
+    for (const key of new Set(keys)) {
+      try { result.set(key, await this.getObjectSize(key)); }
+      catch (error) { if (!(error instanceof NotFoundException)) throw error; }
+    }
+    return result;
+  }
+
+  async verifyCurrentSize(key: string): Promise<number | undefined> {
+    if (isBackblazeEndpoint(this.endpoint)) return (await B2Inventory.connect()).exactSize(key);
+    try { return await this.getObjectSize(key); }
+    catch (error) { if (error instanceof NotFoundException) return undefined; throw error; }
   }
 
   getAbsolutePath(storageKey: string): string {
@@ -493,8 +572,8 @@ export class StorageService {
     return value.replace(/[<>&'"]/g, (char) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[char] ?? char));
   }
 
-  private async putObject(key: string, body: Buffer, contentType: string, cacheControl?: string) { await this.requestObject("PUT", key, body, contentType, cacheControl); }
-  private async deleteObject(key: string) { await this.requestObject("DELETE", key); }
+  private async putObject(key: string, body: Buffer, contentType: string, cacheControl?: string) { await this.objectCache.invalidate(key); await this.requestObject("PUT", key, body, contentType, cacheControl); }
+  private async deleteObject(key: string) { await this.objectCache.invalidate(key); await this.requestObject("DELETE", key); }
 
   private buildSignedRequest(
     method: "PUT" | "DELETE" | "HEAD" | "GET",
@@ -593,6 +672,12 @@ export class StorageService {
       const detail = await this.readRemoteError(response);
       if (response.status === 404) {
         throw new NotFoundException(`Stored file not found: ${detail}`);
+      }
+      if (response.status === 416 && extraHeaders.range) {
+        throw new HttpException(
+          { error: "Requested byte range is not satisfiable" },
+          HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+        );
       }
       throw new BadGatewayException(
         `Remote storage request failed (${response.status}): ${detail}`,

@@ -6,9 +6,13 @@ import { WishlistButton } from "@/components/ui/WishlistButton";
 
 import type { StorefrontProduct } from "@/lib/catalog-api";
 
-import { ProductActions } from "./ProductActions";
+import { describeForSize } from "@/lib/size-description";
+import { priceIncludingGst } from "@/lib/merchant-price";
 
-import { useMemo, useState } from "react";
+import { ProductActions } from "./ProductActions";
+import { useSelectedVariant } from "./SelectedVariantContext";
+
+import { useState } from "react";
 
 interface ProductInfoProps {
   product: StorefrontProduct;
@@ -17,21 +21,8 @@ interface ProductInfoProps {
 export function ProductInfo({
   product,
 }: ProductInfoProps) {
-  const variants = product.variants ?? [];
-  const lowestPricedVariant = useMemo(
-    () =>
-      variants
-        .filter((variant) => variant.price !== undefined)
-        .sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity))[0] ??
-      variants[0] ??
-      null,
-    [variants],
-  );
-  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
-    lowestPricedVariant?.id ?? null,
-  );
+  const { selectedVariantId, selectedVariant, setSelectedVariantId } = useSelectedVariant();
   const [quantity, setQuantity] = useState(1);
-  const selectedVariant = useMemo(() => variants.find((variant) => variant.id === selectedVariantId) ?? null, [variants, selectedVariantId]);
   const selectedPrice = selectedVariant?.price ?? product.price;
   const selectedOldPrice = selectedVariant?.oldPrice ?? product.oldPrice;
   return (
@@ -129,12 +120,12 @@ export function ProductInfo({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="text-2xl font-bold tracking-tight text-foreground">
-            ₹{selectedPrice.toLocaleString("en-IN")}
+            {selectedPrice > 0 ? "₹" + priceIncludingGst(selectedPrice, product.gstRateBps).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "Price on request"}
           </div>
 
-          {selectedOldPrice !== undefined && selectedOldPrice > selectedPrice ? (
+          {selectedPrice > 0 && selectedOldPrice !== undefined && selectedOldPrice > selectedPrice ? (
             <span className="text-sm text-muted line-through">
-              ₹{selectedOldPrice.toLocaleString("en-IN")}
+              ₹{priceIncludingGst(selectedOldPrice, product.gstRateBps).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
             </span>
           ) : null}
 
@@ -151,36 +142,16 @@ export function ProductInfo({
         />
       </div>
 
+      {selectedPrice > 0 && <p className="mt-1 text-xs text-muted">Includes applicable GST. Base price ₹{selectedPrice.toLocaleString("en-IN")}; delivery calculated at checkout.</p>}
+
       {/* ==================================================
           DESCRIPTION
       ================================================== */}
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
-        {(() => {
-          const inventory = selectedVariant ?? product;
-          const available = Math.max(0, (inventory.stock ?? product.stock) - (inventory.reserved ?? product.reserved));
-          const tracksStock = inventory.trackStock ?? product.trackStock;
-          const backorder = inventory.allowBackorder ?? product.allowBackorder;
-          const lowStockAt = inventory.lowStockAt ?? product.lowStockAt;
-
-          if (!tracksStock) return <Badge>Made to order</Badge>;
-          if (available <= 0 && !backorder) {
-            return (
-              <Badge className="border-red-700/30 bg-red-50 text-red-800 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-200">
-                Out of stock
-              </Badge>
-            );
-          }
-          if (available <= 0 && backorder) return <Badge>Available to order</Badge>;
-          if (available <= lowStockAt) {
-            return (
-              <Badge className="border-orange-800/25 bg-orange-50 text-orange-950 dark:border-orange-300/25 dark:bg-orange-300/10 dark:text-orange-100">
-                Only {available} left
-              </Badge>
-            );
-          }
-          return <Badge variant="success">{available} in stock</Badge>;
-        })()}
+        {product.ordersEnabled
+          ? <Badge variant="success">Made to order</Badge>
+          : <Badge className="border-red-700/30 bg-red-50 text-red-800 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-200">Not accepting orders</Badge>}
       </div>
 
       <p
@@ -192,7 +163,7 @@ export function ProductInfo({
           text-muted
         "
       >
-        {product.description}
+        {describeForSize(product.description, selectedVariant)}
       </p>
 
       {/* ==================================================

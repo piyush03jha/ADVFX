@@ -12,11 +12,32 @@ import {
 
 import { Navbar } from "@/components/layout/SiteNavbar";
 import { Button } from "@/components/ui/Button";
+import { SITE_LOGO_PATH, SITE_NAME, absoluteUrl } from "@/lib/site";
+
+const CONTACT_TITLE = "Contact Voxel3D Support and Orders";
+const CONTACT_DESCRIPTION = "Questions about an order, a custom 3D print or a bulk request? Reach the Voxel3D team by WhatsApp or email.";
 
 export const metadata: Metadata = {
-  title: "Contact Voxel3D",
-  description: "Questions about an order, a custom 3D print or a bulk request? Reach the Voxel3D team by WhatsApp or email.",
+  title: { absolute: CONTACT_TITLE },
+  description: CONTACT_DESCRIPTION,
   alternates: { canonical: "/contact" },
+  // Page-level openGraph replaces the root one, so the social card points at
+  // /contact instead of the homepage and carries this page's own title.
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    title: CONTACT_TITLE,
+    description: CONTACT_DESCRIPTION,
+    url: absoluteUrl("/contact"),
+    locale: "en_IN",
+    images: [{ url: SITE_LOGO_PATH, alt: `${SITE_NAME} logo` }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: CONTACT_TITLE,
+    description: CONTACT_DESCRIPTION,
+    images: [SITE_LOGO_PATH],
+  },
 };
 
 const WHATSAPP_NUMBER = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "";
@@ -69,13 +90,12 @@ export default async function ContactPage() {
                 </div>
 
                 <h1 className="mt-6 max-w-4xl font-serif text-[2.75rem] leading-[0.94] tracking-[-0.055em] text-foreground sm:text-6xl lg:text-[5.5rem]">
-                  Let&apos;s make your
+                  Let&apos;s make your{" "}
                   <span className="block text-muted">idea tangible.</span>
                 </h1>
 
                 <p className="mt-6 max-w-2xl text-sm leading-6 text-muted sm:mt-7 sm:text-base sm:leading-7">
-                  Have a custom 3D product in mind, need help with an order, or want to discuss a project?
-                  Tell us what you&apos;re building and we&apos;ll help you find the right next step.
+                  Let&apos;s make your idea tangible. Contact Voxel3D if you have a question about a product, need help with an order, want a custom 3D printed model, or are planning a bulk order. Tell us what you have in mind and share any useful details. Our team will help you understand the next step.
                 </p>
               </div>
 
@@ -192,6 +212,18 @@ export default async function ContactPage() {
               </div>
             </section>
 
+            <section className="mt-10 grid gap-6 rounded-3xl border border-border bg-surface/50 p-6 sm:grid-cols-2 sm:p-8">
+              <div>
+                <h2 className="text-lg font-semibold">What should I include in my message?</h2>
+                <p className="mt-3 text-sm leading-7 text-muted">For a product question, include the product name or link and tell us what you would like to know. If you need help with an existing order, include your order number and the email or phone number used at checkout. Please do not send payment passwords or one-time codes.</p>
+                <p className="mt-3 text-sm leading-7 text-muted">For a custom model, describe the idea, preferred dimensions, quantity and any important details. Use the custom request form to send JPG or PNG reference photos. Clear photos and measurements help us understand what you are looking for.</p>
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold">Custom and bulk orders</h2>
+                <p className="mt-3 text-sm leading-7 text-muted">If you want several pieces for a team, event, business or gift, tell us the quantity, size, target date and whether the items should all be the same. We will review the request and discuss what can be made. Price and timing depend on the design, quantity and production needs, so we confirm these details for each request.</p>
+                <p className="mt-3 text-sm leading-7 text-muted">Not sure which route to use? Start with the custom request page or send us a message. We can help point you in the right direction before you place an order.</p>
+              </div>
+            </section>
             <div className="mt-10 text-center">
               <p className="text-xs text-muted">
                 Not sure where to start?

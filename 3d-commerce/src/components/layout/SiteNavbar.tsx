@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useMotionValueEvent, useScroll } from "motion/react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
+  IconBell,
   IconHeart,
   IconSearch,
   IconShoppingCart,
@@ -15,6 +16,7 @@ import {
   Navbar as NavbarRoot,
   NavBody,
   NavItems,
+  scrollToTopIfAlreadyHome,
   MobileNav,
   NavbarLogo,
   MobileNavHeader,
@@ -24,19 +26,29 @@ import {
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { useCart } from "@/context/CartContext";
 import { useWishlist } from "@/context/WishlistContext";
-import type { HeroProduct } from "@/config/hero-products";
+
 import { useAuth } from "@/context/AuthContext";
 
 const navItems = [
   { name: "Home", link: "/" },
   { name: "Shop", link: "/shop" },
   { name: "Custom", link: "/custom" },
-  { name: "Category", link: "/#categories" },
   { name: "About", link: "/about" },
+  { name: "Category", link: "/#categories" },
   { name: "Contact Us", link: "/contact" },
 ];
 
 export function Navbar() {
+  const pathname = usePathname();
+  const visibleNavItems = useMemo(
+    () =>
+      navItems.map((item) =>
+        item.name === "Category"
+          ? { ...item, link: pathname === "/" ? "#categories" : "/#categories" }
+          : item,
+      ),
+    [pathname],
+  );
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [isDesktopSearchOpen, setIsDesktopSearchOpen] = useState(false);
@@ -50,12 +62,42 @@ export function Navbar() {
   const { itemCount, isLoaded } = useCart();
   const { itemCount: wishlistCount, isLoaded: isWishlistLoaded } = useWishlist();
   const { user, isLoading, logout } = useAuth();
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const router = useRouter();
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadNotifications(0);
+      return;
+    }
+
+    let cancelled = false;
+    const loadUnreadNotifications = async () => {
+      try {
+        const response = await fetch("/api/notifications?unread=true", { cache: "no-store" });
+        if (!response.ok) return;
+        const data: unknown = await response.json();
+        if (!cancelled) setUnreadNotifications(Array.isArray(data) ? data.length : 0);
+      } catch {
+        // Keep the last known count when the notification service is temporarily unavailable.
+      }
+    };
+
+    void loadUnreadNotifications();
+    const interval = window.setInterval(() => void loadUnreadNotifications(), 20000);
+    const onFocus = () => void loadUnreadNotifications();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [user]);
 
   const accountHref = user ? "/account" : "/login";
   const accountLabel = user ? "My account" : "Sign in";
 
-  const [searchProducts, setSearchProducts] = useState<HeroProduct[]>([]);
+  const [searchProducts, setSearchProducts] = useState<Array<{ id: string; name: string; description: string; category: string }>>([]);
 
   useEffect(() => {
     if (!isMobileMenuOpen) return;
@@ -74,70 +116,38 @@ export function Navbar() {
     };
   }, [isMobileMenuOpen]);
 
+  // Reuse one response while typing. A new search gets current names.
+  const needsIndex = searchQuery.trim().length >= 3;
   useEffect(() => {
-    if (searchQuery.trim().length < 3) {
-      setSearchProducts([]);
+    if (!needsIndex) {
+      setSearchProducts(previous => previous.length ? [] : previous);
       return;
     }
-
-    let cancelled = false;
-
-    const loadSearchProducts = async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch(
-          "/api/products",
-          { cache: "no-store" },
-        );
-
+        const response = await fetch("/api/products?view=search", { signal: controller.signal, cache: "no-store" });
         if (!response.ok) return;
-
-        const products = (await response.json()) as Array<{
-          id: string;
-          slug: string;
-          name: string;
-          description?: string | null;
-          category?: { name?: string | null } | null;
-          prices?: Array<{ amountMinor: number; currency: string }>;
-          media?: Array<{ type: string; url: string }>;
+        const products = await response.json() as Array<{
+          id: string; name: string; description?: string | null; category?: { name?: string } | null;
         }>;
-
-        if (cancelled) return;
-
-        setSearchProducts(
-          products.slice(0, 20).map((product) => ({
+        if (!controller.signal.aborted) {
+          setSearchProducts(products.map(product => ({
             id: product.id,
-            slug: product.slug,
             name: product.name,
             description: product.description ?? "",
-            price:
-              (product.prices?.find((price) => price.currency === "INR") ??
-                product.prices?.[0])?.amountMinor
-                ? ((product.prices?.find((price) => price.currency === "INR") ??
-                    product.prices?.[0])?.amountMinor ?? 0) / 100
-                : 0,
-            currency:
-              product.prices?.find((price) => price.currency === "INR")
-                ?.currency ??
-              product.prices?.[0]?.currency ??
-              "INR",
-            model:
-              product.media?.find((media) => media.type === "MODEL_PREVIEW")
-                ?.url ?? "",
             category: product.category?.name ?? "",
-            metrics: [],
-          })),
-        );
+          })));
+        }
       } catch {
-        if (!cancelled) setSearchProducts([]);
+        // Suggestions are optional. Submitting the query still opens the shop.
       }
-    };
-
-    void loadSearchProducts();
-
+    }, 180);
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [searchQuery]);
+  }, [needsIndex]);
 
   const suggestions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -180,13 +190,14 @@ export function Navbar() {
 
   return (
     <NavbarRoot>
-      <NavBody>
+      <NavBody className="min-w-[min(100%,980px)] gap-2 xl:gap-3 min-[1529px]:min-w-[min(100%,1160px)]">
         <NavbarLogo />
 
-        <NavItems items={navItems} />
+        {/* Keep links in the flex row so search and account actions reserve their own space. */}
+        <NavItems items={visibleNavItems} className="static flex-1" />
 
-        <div className="pointer-events-auto ml-auto flex min-w-0 items-center gap-1 xl:gap-2">
-          <div className="relative hidden min-[1529px]:block">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 xl:gap-2">
+          <div className="relative hidden shrink-0 min-[1529px]:block">
             <form
               onSubmit={handleSearchSubmit}
               className={`flex items-center overflow-hidden rounded-full border border-border bg-surface/80 outline-none transition-[width,padding,border-color,box-shadow] duration-300 focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20 ${isNavbarCompact && !isDesktopSearchOpen ? "w-9 justify-center px-0" : "w-[190px] px-3"}`}
@@ -243,6 +254,16 @@ export function Navbar() {
               </div>
             )}
           </div>
+
+          {user && (
+            <NavIconLink
+              href="/account/notifications"
+              label={unreadNotifications > 0 ? "Notifications, " + unreadNotifications + " unread" : "Notifications"}
+            >
+              <IconBell size={18} stroke={1.7} />
+              <NavCountBadge count={unreadNotifications} isLoaded={!isLoading} />
+            </NavIconLink>
+          )}
 
           <NavIconLink
             href="/wishlist"
@@ -338,11 +359,14 @@ export function Navbar() {
           </div>
 
           <div className="mt-3 flex flex-col gap-2">
-            {navItems.map((item) => (
+            {visibleNavItems.map((item) => (
               <Link
                 key={item.name}
                 href={item.link}
-                onClick={closeMobileMenu}
+                onClick={(event) => {
+                  scrollToTopIfAlreadyHome(event, item.link);
+                  closeMobileMenu();
+                }}
                 className="rounded-xl border border-transparent px-4 py-3 text-base text-muted transition-all duration-300 hover:border-border hover:bg-surface-elevated hover:text-foreground"
               >
                 {item.name}
@@ -351,6 +375,12 @@ export function Navbar() {
           </div>
 
           <div className="mt-5 grid grid-cols-2 gap-2.5">
+            {user && (
+              <MobileActionLink href="/account/notifications" onClick={closeMobileMenu}>
+                <IconBell size={17} stroke={1.7} />
+                <span>{"Notifications" + (unreadNotifications > 0 ? " (" + unreadNotifications + ")" : "")}</span>
+              </MobileActionLink>
+            )}
             <MobileActionLink
               href="/wishlist"
               onClick={closeMobileMenu}
@@ -398,9 +428,10 @@ function NavIconLink({
     <Link
       href={href}
       aria-label={label}
-      className="pointer-events-auto relative z-50 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-muted transition-all duration-300 hover:bg-surface-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:h-9 lg:w-9"
+      className="pointer-events-auto relative z-50 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-all duration-300 hover:bg-surface-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary desk:h-9 desk:w-9"
     >
       {children}
+      <span className="sr-only">{label}</span>
     </Link>
   );
 }
@@ -455,9 +486,10 @@ function CartLink({
           ? `Shopping cart, ${itemCount} items`
           : "Shopping cart"
       }
-      className="pointer-events-auto relative z-50 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-all duration-300 hover:bg-surface-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:h-9 lg:w-9"
+      className="pointer-events-auto relative z-50 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-all duration-300 hover:bg-surface-elevated hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary desk:h-9 desk:w-9"
     >
       <IconShoppingCart size={18} stroke={1.7} />
+      <span className="sr-only">Shopping cart</span>
 
       <span
         className={`pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-white shadow-[0_0_12px_var(--glow-primary)] transition-all duration-200 ${

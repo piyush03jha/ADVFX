@@ -3,6 +3,7 @@ import { IconChevronDown } from "@tabler/icons-react";
 
 import { JsonLd } from "@/components/seo/JsonLd";
 import { getBackendApiUrl } from "@/lib/backend-api";
+import { DAMAGED_ORDER_FAQ, ensureDamagedOrderFaq } from "@/lib/aeo-content.mjs";
 
 export const metadata: Metadata = {
   title: "FAQ — Voxel3D Physical 3D Printed Models",
@@ -43,6 +44,7 @@ const fallbackFaqs = [
     question: "Can I cancel or return an order?",
     answer: "Cancellation and return eligibility depends on the order and its production or fulfillment status. Review the Refund Policy and Shipping & Returns information, or contact support for help with a specific order.",
   },
+  DAMAGED_ORDER_FAQ,
   {
     question: "How should I care for a 3D printed collectible?",
     answer: "Follow the care guidance provided for your product. In general, avoid excessive heat, prolonged direct sunlight, harsh chemicals and unnecessary impact. See the Care Guide for further information.",
@@ -58,7 +60,7 @@ type FaqEntry = { question: string; answer: string };
 async function loadFaqs(): Promise<FaqEntry[]> {
   try {
     const response = await fetch(getBackendApiUrl("site-content/faq"), {
-      next: { revalidate: 60 },
+      cache: "no-store",
     });
     if (!response.ok) return fallbackFaqs;
     const data = (await response.json()) as { value?: unknown };
@@ -74,7 +76,7 @@ async function loadFaqs(): Promise<FaqEntry[]> {
           typeof (item as FaqEntry).answer === "string",
       )
     ) {
-      return value as FaqEntry[];
+      return ensureDamagedOrderFaq(value) as FaqEntry[];
     }
   } catch {
     // Keep a server-rendered FAQ available when the API is temporarily unavailable.
@@ -104,7 +106,7 @@ export default async function FAQPage() {
             Frequently asked questions
           </h1>
           <p className="mt-5 max-w-xl text-sm leading-6 text-muted sm:text-base">
-            Everything you need to know about Voxel3D physical 3D printed models, custom creations, ordering and delivery.
+            Frequently asked questions about Voxel3D: find simple answers about our physical 3D printed models, custom requests, payment, production, shipping, returns and product care. If you do not see your question here, contact our team and we will help.
           </p>
         </div>
         <div className="mt-10 divide-y divide-border border-y border-border">

@@ -5,12 +5,27 @@ import { extname, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import { totalmem as osTotalMemory } from "node:os";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { ThreeDConversionService } from "./three-d-conversion.service";
+import { conversionPreviewKey } from "./three-d-conversion.constants";
+import { retryIntermediateCleanup } from "./retry-intermediate-cleanup";
+import { runPermanentConversionCleanup } from "./permanent-conversion-cleanup";
 
 const execFileAsync = promisify(execFile);
-const TARGET_MAX_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Heap for the glTF-Transform optimizer. A fixed 384 MB is enough on a 1 GB worker but
+ * fails on large meshes now that the worker has more memory, so size it from the RAM
+ * this container may use (35%, between 384 MB and 4 GB). Concurrency is 1, so the
+ * conversion script and the optimizer never run at the same time.
+ */
+function defaultOptimizerNodeOptions(): string {
+  const limit = (process as NodeJS.Process & { constrainedMemory?: () => number }).constrainedMemory?.() || osTotalMemory();
+  const heapMb = Math.max(384, Math.min(4096, Math.floor((limit / 1024 / 1024) * 0.35)));
+  return `--max-old-space-size=${heapMb}`;
+}
 
 type OptimizationPreset = "BALANCED" | "SMALLEST";
 
@@ -20,11 +35,15 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
   private readonly pollIntervalMs = this.positive(process.env.CONVERSION_WORKER_POLL_INTERVAL_MS, 2000);
   private readonly concurrency = 1;
   private readonly staleAfterMs = this.positive(process.env.CONVERSION_WORKER_STALE_AFTER_MS, 2 * 60 * 60 * 1000);
-  private readonly timeoutMs = this.positive(process.env.CONVERSION_TIMEOUT_MS, 10 * 60 * 1000);
-  private readonly optimizeTimeoutMs = this.positive(process.env.MODEL_OPTIMIZATION_TIMEOUT_MS, 10 * 60 * 1000);
+  private readonly timeoutMs = this.positive(process.env.CONVERSION_TIMEOUT_MS, 30 * 60 * 1000);
+  private readonly optimizeTimeoutMs = this.positive(process.env.MODEL_OPTIMIZATION_TIMEOUT_MS, 30 * 60 * 1000);
   private running = false;
   private loop: Promise<void> | null = null;
   private active = 0;
+  private nextCleanupAt = Date.now() + 60 * 60 * 1000;
+  private cleanupCursor: string | undefined;
+  private nextPermanentCleanupAt = Date.now() + 60 * 60 * 1000;
+  private permanentCleanupCursor: string | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -57,11 +76,27 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
     while (this.running) {
       try {
         await this.recoverStaleJobs();
+        if (this.active === 0 && process.env.CONVERSION_CLEANUP_RETRY_ENABLED === "true" && Date.now() >= this.nextCleanupAt) {
+          this.nextCleanupAt = Date.now() + 60 * 60 * 1000;
+          try { this.cleanupCursor = await retryIntermediateCleanup(this.prisma, this.storage, this.cleanupCursor); }
+          catch (error) { this.logger.warn("Intermediate cleanup paused until next interval: " + String(error)); }
+        }
         while (this.running && this.active < this.concurrency) {
           const job = await this.claimNextJob();
           if (!job) break;
           this.active += 1;
           void this.process(job).finally(() => { this.active -= 1; });
+        }
+        // Run only on the designated worker, after giving queued conversions priority.
+        if (this.running && this.active === 0 && process.env.CONVERSION_PERMANENT_CLEANUP_ENABLED === "true" && Date.now() >= this.nextPermanentCleanupAt) {
+          this.nextPermanentCleanupAt = Date.now() + 60 * 60 * 1000;
+          try {
+            const result = await runPermanentConversionCleanup(this.prisma, this.permanentCleanupCursor);
+            this.permanentCleanupCursor = result.cursor;
+            this.logger.log(`Permanent conversion cleanup: ${result.deleted} versions, ${result.bytes} bytes`);
+          } catch (error) {
+            this.logger.warn("Permanent conversion cleanup stopped; fresh scan next interval: " + String(error));
+          }
         }
       } catch (error) {
         this.logger.error(
@@ -104,11 +139,7 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
     const tempDir = join("/tmp", "voxel3d-conversion", randomUUID());
     const sourcePath = join(tempDir, "source" + job.inputExt);
     const convertedPath = join(tempDir, "converted.glb");
-    const optimizedPaths = [
-      join(tempDir, "optimized-1.glb"),
-      join(tempDir, "optimized-2.glb"),
-      join(tempDir, "optimized-3.glb"),
-    ];
+    const optimizedPath = join(tempDir, "optimized.glb");
 
     try {
       await fs.mkdir(tempDir, { recursive: true });
@@ -125,10 +156,10 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
       // A lone .gltf is downloaded without its siblings, so external buffers
       // and textures can never resolve. Say so up front instead of surfacing a
       // Blender "Missing resource" stack trace.
-      if (job.inputExt === ".gltf") await this.assertGltfSelfContained(sourcePath);
+      if (!reusableConverted && job.inputExt === ".gltf") await this.assertGltfSelfContained(sourcePath);
 
       const blenderInput =
-        job.inputExt === ".zip"
+        !reusableConverted && job.inputExt === ".zip"
           ? await this.prepareBlenderInput(sourcePath, job.inputExt, tempDir)
           : { path: sourcePath, ext: job.inputExt };
 
@@ -140,7 +171,6 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
         await this.validateGlb(convertedPath);
       }
 
-      await this.inspectGlb(convertedPath);
       animationCount = await this.hasAnimations(convertedPath) ? 1 : 0;
 
       // Normalize off-origin imports (including slicer build-plate offsets) before
@@ -170,25 +200,41 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
 
       const preset: OptimizationPreset =
         job.optimizationPreset === "SMALLEST" ? "SMALLEST" : "BALANCED";
-      const candidate = await this.optimizeTiers(
+      const candidate = await this.optimizeModel(
         convertedPath,
-        optimizedPaths,
+        optimizedPath,
         preset,
         animationCount > 0,
       );
 
       await this.validateGlb(candidate.path);
-      await this.inspectGlb(candidate.path);
+      // Successful optimization has already decoded the model; do not decode again.
+      // Fallback models still need the existing inspection before publication.
+      if (candidate.path === convertedPath) await this.inspectGlb(candidate.path);
 
       const optimizedSize = (await fs.stat(candidate.path)).size;
       const outputKey = "conversions/" + job.id + "/output/model.glb";
       await this.storage.uploadFileFromPath(outputKey, candidate.path, "model/gltf-binary");
 
-      const warning =
-        candidate.warning ??
-        (optimizedSize > TARGET_MAX_BYTES
-          ? `Optimized model is ${Math.round(optimizedSize / 1024 / 1024)} MB; it remains above the preferred 8 MB web target.`
-          : null);
+      // Sequential optional pass: the main optimizer has already exited.
+      const previewKey = conversionPreviewKey(job.id);
+      if (await this.storage.exists(previewKey)) await this.storage.delete(previewKey);
+      let previewWarning: string | null = null;
+      if (optimizedSize > 3 * 1024 * 1024) {
+        const previewPath = join(tempDir, "preview.glb");
+        try {
+          if (await this.buildStorefrontPreview(convertedPath, previewPath, optimizedSize, animationCount > 0)) {
+            await this.storage.uploadFileFromPath(previewKey, previewPath, "model/gltf-binary");
+          } else {
+            previewWarning = "No significantly smaller preview generated; storefront uses the full model on demand.";
+          }
+        } catch (error) {
+          await this.storage.delete(previewKey).catch(() => undefined);
+          this.logger.warn(`Preview generation failed for ${job.id}: ${String(error)}`);
+          previewWarning = "Lightweight preview unavailable; storefront uses the full model on demand.";
+        }
+      }
+      const warning = [candidate.warning, previewWarning].filter(Boolean).join(" ") || null;
 
       await this.prisma.threeDConversionJob.update({
         where: { id: job.id },
@@ -203,14 +249,11 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      // Keep a direct GLB source until publish because convertedStorageKey points
-      // at that same object. Other formats can discard their private source once
-      // the converted GLB is durable.
-      if (job.deleteSourceOnSuccess && !reusableConverted && !directGlbSource) {
-        await this.storage.delete(job.sourceStorageKey).catch((error) => {
-          this.logger.warn(
-            `Unable to delete original conversion source ${job.id}: ${error instanceof Error ? error.message : String(error)}`,
-          );
+      // Catalog-owned sources survive until the replacement is published.
+      // Standalone uploads can be discarded once the verified result is READY.
+      if (!job.targetProductId && job.deleteSourceOnSuccess) {
+        await this.conversionService.discardReadyIntermediates(job.id).catch((error) => {
+          this.logger.warn(`Ready-model cleanup failed for ${job.id}: ${String(error)}`);
         });
       }
 
@@ -218,10 +261,9 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
         try {
           await this.conversionService.publish(job.id, job.targetProductId);
         } catch (error) {
-          await this.prisma.threeDConversionJob.update({
-            where: { id: job.id },
+          await this.prisma.threeDConversionJob.updateMany({
+            where: { id: job.id, stage: "READY" },
             data: {
-              stage: "READY",
               errorMessage: `Publish failed: ${error instanceof Error ? error.message : String(error)}`,
             },
           });
@@ -242,71 +284,66 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async optimizeTiers(
+  /**
+   * One quality-driven pass. Never repeat a full decode just to hit a byte target.
+   * Balanced preserves triangle counts (apart from redundant/degenerate geometry);
+   * Smallest explicitly permits simplification of static models only.
+   */
+  private async optimizeModel(
     inputPath: string,
-    outputPaths: string[],
+    outputPath: string,
     preset: OptimizationPreset,
     hasAnimations: boolean,
-  ) {
-    const textureSizes = preset === "SMALLEST" ? [768, 768, 512] : [1024, 1024, 512];
-    const target = preset === "SMALLEST" ? 5.5 * 1024 * 1024 : TARGET_MAX_BYTES;
-    const simplifyRatios = hasAnimations ? [null, null, null] : [null, 0.5, 0.3];
-
-    let best = inputPath;
-    let bestSize = (await fs.stat(inputPath)).size;
-    let warning: string | null = hasAnimations ? "Animation detected; mesh simplification was disabled." : null;
-
-    for (let i = 0; i < outputPaths.length; i += 1) {
-      const output = outputPaths[i];
-      const ratio = simplifyRatios[i];
-      const args = [
-        "optimize",
-        inputPath, // always re-optimize from the converted source, never from an already-compressed tier
-        output,
-        "--compress", "meshopt",
-        "--meshopt-level", "medium",
-        "--texture-compress", "webp",
-        "--texture-size", String(textureSizes[i]),
-        "--flatten", "false",
-        "--join", "false",
-        "--instance", "false",
-        "--palette", "false",
-        "--simplify", ratio == null ? "false" : "true",
-        "--simplify-ratio", ratio == null ? "0.5" : String(ratio),
-        "--simplify-error", "0.001",
-        "--simplify-lock-border", "true",
-      ];
-
+  ): Promise<{ path: string; warning: string | null }> {
+    const simplify = preset === "SMALLEST" && !hasAnimations &&
+      process.env.MODEL_OPTIMIZER_SIMPLIFY !== "false";
+    const inputSize = (await fs.stat(inputPath)).size;
+    const args = [
+      "optimize", inputPath, outputPath,
+      "--compress", "meshopt",
+      "--meshopt-level", "medium",
+      "--texture-compress", "webp",
+      "--texture-size", preset === "SMALLEST" ? "1024" : "2048",
+      "--flatten", "false", "--join", "false",
+      "--instance", "false", "--palette", "false",
+      "--simplify", String(simplify),
+      "--simplify-ratio", "0.8",
+      "--simplify-error", "0.001",
+      "--simplify-lock-border", "true",
+    ];
+    try {
       await this.runCli(args, this.optimizeTimeoutMs);
-
-      const size = (await fs.stat(output)).size;
-      if (size < bestSize) {
-        best = output;
-        bestSize = size;
-      } else {
-        await fs.rm(output, { force: true }).catch(() => undefined);
+      await this.validateGlb(outputPath);
+      const outputSize = (await fs.stat(outputPath)).size;
+      if (outputSize >= inputSize) {
+        await fs.rm(outputPath, { force: true });
+        return { path: inputPath, warning: "Compression did not reduce file size; retained converted GLB." };
       }
-
-      if (bestSize <= target) break;
-      if (ratio != null && bestSize > target) {
-        warning = `Geometry simplification tier ${i} was used to reach the size target; review the model before publishing.`;
-      }
+      return {
+        path: outputPath,
+        warning: simplify
+          ? "Static geometry simplification enabled (80% retention target); review the model before publishing."
+          : hasAnimations && preset === "SMALLEST" ? "Animation detected; mesh simplification disabled." : null,
+      };
+    } catch (error) {
+      await fs.rm(outputPath, { force: true }).catch(() => undefined);
+      this.logger.warn("GLB optimization failed; retaining converted model: " + (error instanceof Error ? error.message : String(error)));
+      return { path: inputPath, warning: "Compression could not complete within worker resources; retained converted GLB. Review before publishing." };
     }
+  }
 
-    if (best === inputPath) {
-      // Even when optimization cannot beat the converted source, publish the
-      // plain converted GLB rather than a larger "optimized" artifact.
-      const fallback = outputPaths[0];
-      await fs.copyFile(inputPath, fallback);
-      best = fallback;
-      warning = warning ?? "Optimizer did not reduce file size; published the converted GLB unchanged.";
-    }
-
-    if (bestSize > target) {
-      warning = warning ?? `The model remains above the ${Math.round(target / 1024 / 1024)} MB preferred target.`;
-    }
-
-    return { path: best, warning };
+  private async buildStorefrontPreview(inputPath: string, outputPath: string, highDetailBytes: number, hasAnimations: boolean): Promise<boolean> {
+    const simplify = !hasAnimations && process.env.MODEL_OPTIMIZER_SIMPLIFY !== "false";
+    await this.runCli([
+      "optimize", inputPath, outputPath,
+      "--compress", "meshopt", "--meshopt-level", "medium",
+      "--texture-compress", "webp", "--texture-size", "512",
+      "--flatten", "false", "--join", "false", "--instance", "false", "--palette", "false",
+      "--simplify", String(simplify), "--simplify-ratio", "0.1",
+      "--simplify-error", "0.005", "--simplify-lock-border", "true",
+    ], this.optimizeTimeoutMs);
+    await this.validateGlb(outputPath);
+    return (await fs.stat(outputPath)).size < highDetailBytes * 0.8;
   }
 
   private async runCli(args: string[], timeoutMs: number) {
@@ -315,7 +352,7 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
       maxBuffer: 16 * 1024 * 1024,
       env: {
         ...process.env,
-        NODE_OPTIONS: process.env.MODEL_OPTIMIZER_NODE_OPTIONS ?? "--max-old-space-size=384",
+        NODE_OPTIONS: process.env.MODEL_OPTIMIZER_NODE_OPTIONS ?? defaultOptimizerNodeOptions(),
       },
     });
   }
@@ -453,19 +490,93 @@ export class ThreeDConversionWorker implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Marked ${staleUploads.count} abandoned conversion upload(s) as failed`);
     }
 
-    const cutoff = new Date(Date.now() - this.staleAfterMs);
-    await this.prisma.threeDConversionJob.updateMany({
+    // Completion metadata is persisted before the storage call, so a worker
+    // can finish the upload even if the API process died after object storage
+    // completed but before PostgreSQL was moved to QUEUED.
+    const completionCutoff = new Date(Date.now() - Math.max(this.pollIntervalMs * 2, 30_000));
+    const completingJobs = await this.prisma.threeDConversionJob.findMany({
       where: {
         status: ProcessingJobStatus.PROCESSING,
+        stage: "COMPLETING",
+        updatedAt: { lt: completionCutoff },
+        uploadId: { not: null },
+        completionSize: { not: null },
+      },
+      take: 10,
+      orderBy: { updatedAt: "asc" },
+    });
+
+    for (const job of completingJobs) {
+      try {
+        const parts = Array.isArray(job.completionParts)
+          ? job.completionParts as Array<{ PartNumber: number; ETag: string }>
+          : null;
+        if (!parts || !job.uploadId || job.completionSize === null) {
+          continue;
+        }
+        await this.conversionService.complete(job.id, {
+          key: job.sourceStorageKey,
+          uploadId: job.uploadId,
+          size: Number(job.completionSize),
+          parts,
+        });
+        this.logger.log(`Recovered multipart completion for conversion job ${job.id}`);
+      } catch (error) {
+        // Touch updatedAt to back off retries; otherwise a persistent storage
+        // outage would retry the same job on every worker poll.
+        await this.prisma.threeDConversionJob.updateMany({
+          where: {
+            id: job.id,
+            status: ProcessingJobStatus.PROCESSING,
+            stage: "COMPLETING",
+          },
+          data: {
+            errorMessage: `Completion recovery pending: ${error instanceof Error ? error.message : String(error)}`.slice(0, 1000),
+          },
+        }).catch(() => undefined);
+        this.logger.warn(
+          `Unable to recover multipart completion for job ${job.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
+    const cutoff = new Date(Date.now() - this.staleAfterMs);
+    const staleJobs = await this.prisma.threeDConversionJob.findMany({
+      where: {
+        status: ProcessingJobStatus.PROCESSING,
+        stage: { not: "COMPLETING" },
         startedAt: { lt: cutoff },
       },
-      data: {
-        status: ProcessingJobStatus.QUEUED,
-        stage: "QUEUED",
-        errorMessage: "Recovered stale conversion worker job",
-        startedAt: null,
-      },
+      take: 50,
+      orderBy: { startedAt: "asc" },
     });
+
+    for (const stale of staleJobs) {
+      const terminal = stale.attempts >= stale.maxAttempts;
+      const recovered = await this.prisma.threeDConversionJob.updateMany({
+        where: {
+          id: stale.id,
+          status: ProcessingJobStatus.PROCESSING,
+          stage: stale.stage,
+          attempts: stale.attempts,
+          startedAt: { lt: cutoff },
+        },
+        data: {
+          status: terminal ? ProcessingJobStatus.FAILED : ProcessingJobStatus.QUEUED,
+          stage: terminal ? "FAILED" : "QUEUED",
+          errorMessage: terminal
+            ? "Conversion worker stopped unexpectedly after the maximum retry count"
+            : "Recovered stale conversion worker job",
+          completedAt: terminal ? new Date() : null,
+          startedAt: null,
+        },
+      });
+      if (recovered.count === 1) {
+        this.logger.warn(
+          `Recovered stale conversion job ${stale.id} (${terminal ? "failed after max attempts" : "requeued"})`,
+        );
+      }
+    }
   }
 
   /**

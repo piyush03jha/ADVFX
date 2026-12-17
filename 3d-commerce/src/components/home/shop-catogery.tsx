@@ -12,6 +12,8 @@ import { Card } from "@/components/ui/Card";
 import { IconButton } from "@/components/ui/IconButton";
 import { Section } from "@/components/ui/Section";
 import { resolveMediaUrl } from "@/lib/media-url";
+import type { CategoryImageProduct } from "@/lib/home-catalog";
+import { getPublicCategoryProductCount, getVisibleShopCategories } from "@/lib/category-hierarchy.mjs";
 
 type Category = {
   id: string;
@@ -19,12 +21,15 @@ type Category = {
   slug: string;
   description?: string | null;
   imageUrl?: string | null;
+  parentId?: string | null;
+  parent?: { id: string; name: string; slug: string } | null;
   sortOrder: number;
   isActive: boolean;
   _count?: { products: number };
+  children?: Array<{ _count?: { products: number } }>;
 };
 
-export function ShopByCategory() {
+export function ShopByCategory({ initialProducts = [] }: { initialProducts?: CategoryImageProduct[] }) {
   const shouldReduceMotion = useReducedMotion();
   const [categories, setCategories] = useState<Category[]>([]);
 
@@ -33,15 +38,18 @@ export function ShopByCategory() {
 
     async function load() {
       try {
-        const response = await fetch("/api/categories", { cache: "no-store" });
+        const response = await fetch("/api/categories?includeInactive=false", { cache: "no-store" });
         if (!response.ok) return;
         const data = await response.json();
         if (!cancelled) {
-          setCategories(
-            (Array.isArray(data) ? data : []).filter(
-              (category: Category) => category.isActive,
-            ),
-          );
+          const all: Category[] = Array.isArray(data) ? data : [];
+          const visible = new Set(getVisibleShopCategories(all).map((category) => category.id));
+          setCategories(all.filter((category) => category.isActive && !category.parentId && (
+            category.name.trim().toLowerCase() === "all models" || visible.has(category.id)
+          )).map((category) => ({
+            ...category,
+            _count: { products: getPublicCategoryProductCount(category, all) },
+          })));
         }
       } catch {
         // Keep the section empty rather than showing stale hard-coded categories.
@@ -77,13 +85,18 @@ export function ShopByCategory() {
         </motion.div>
 
         <Button href="/shop" variant="ghost" size="sm" className="hidden sm:inline-flex">
-          View All
+          View all categories
           <IconArrowUpRight size={16} stroke={1.7} />
         </Button>
       </div>
 
       {categories.length > 0 ? (
-        <div className="snap-rail -mx-3 flex flex-nowrap gap-3 px-3 pb-3 sm:-mx-5 sm:px-5 lg:-mx-6 lg:gap-4 lg:px-6">
+        <div
+          aria-label="Browse product categories"
+          className="category-scrollbar flex w-full flex-nowrap overflow-x-auto overflow-y-hidden overscroll-x-contain snap-x snap-mandatory -mx-3 gap-3 px-3 pb-3 sm:-mx-5 sm:px-5 lg:-mx-6 lg:gap-4 lg:px-6"
+          tabIndex={0}
+          role="region"
+        >
           {categories.map((category, index) => (
             <motion.div
               key={category.id}
@@ -96,7 +109,15 @@ export function ShopByCategory() {
               }}
               className="w-[38vw] max-w-[170px] shrink-0 snap-start sm:w-[190px] sm:max-w-none lg:w-[260px] xl:w-[280px]"
             >
-              <CategoryCard category={category} index={index} />
+              <CategoryCard category={category} index={index} fallbackImage={(() => {
+                const product = initialProducts.find((item) =>
+                  item.status === "ACTIVE" &&
+                  (item.category?.id === category.id || item.category?.parentId === category.id) &&
+                  (item.media?.some((image) => image.type === "IMAGE" && image.url) || item.imageUrl || item.image));
+                return product?.media?.find((image) => image.type === "IMAGE" && image.isPrimary)?.url ??
+                  product?.media?.find((image) => image.type === "IMAGE")?.url ??
+                  product?.imageUrl ?? product?.image ?? null;
+              })()} />
             </motion.div>
           ))}
         </div>
@@ -106,7 +127,7 @@ export function ShopByCategory() {
             Explore physical 3D printed models, character figures and collectibles in the Voxel3D shop. Our catalog is updated as products become available.
           </p>
           <Link href="/shop" className="mt-4 inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline">
-            Browse all models
+            Browse every model in the shop
           </Link>
         </div>
       )}
@@ -117,11 +138,13 @@ export function ShopByCategory() {
 function CategoryCard({
   category,
   index,
+  fallbackImage,
 }: {
   category: Category;
   index: number;
+  fallbackImage?: string | null;
 }) {
-  const imageUrl = resolveMediaUrl(category.imageUrl);
+  const imageUrl = resolveMediaUrl(category.imageUrl) || resolveMediaUrl(fallbackImage);
   const isAllModels =
     index === 0 && category.name.trim().toLowerCase().replace(/\s+/g, " ") === "all models";
 
@@ -155,7 +178,7 @@ function CategoryCard({
                 fill
                 sizes="(max-width: 639px) 45vw, (max-width: 1023px) 30vw, 22vw"
                 unoptimized={imageUrl.startsWith("/api/assets/") || !imageUrl.startsWith("/")}
-                loading={index < 4 ? "eager" : "lazy"}
+                loading="lazy"
                 className="object-contain object-center px-2 py-1 transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-105 sm:px-3 lg:px-0 lg:py-0 lg:object-cover"
               />
             ) : (

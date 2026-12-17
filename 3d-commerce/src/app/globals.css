@@ -93,9 +93,9 @@
      accent, pairing with dark mode's equally warm tag tokens
      below rather than going fully neutral like the rest of the
      palette. */
-  --tag-background: #f2eadf;
-  --tag-border: #e4d8c8;
-  --tag-foreground: #51483f;
+  --tag-background: #252631;
+  --tag-border: #3b3e4b;
+  --tag-foreground: #f4f5f7;
 
   color-scheme: light;
 }
@@ -158,9 +158,9 @@
     0 0 35px rgba(139, 92, 246, 0.06);
 
   /* Product-tag surface */
-  --tag-background: #1a1714;
-  --tag-border: #302b26;
-  --tag-foreground: #d7cec4;
+  --tag-background: #f1f2f6;
+  --tag-border: #c9ced9;
+  --tag-foreground: #252631;
 
   color-scheme: dark;
 }
@@ -254,6 +254,17 @@ a {
 
 button {
   font: inherit;
+}
+
+/* iOS Safari zooms the page when a focused field is under 16px, and does not
+   zoom back out. Keep text-entry controls at 16px on phones/small tablets.
+   Unlayered on purpose: it must win over the Tailwind text-xs/text-sm utilities. */
+@media (max-width: 1023px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not([type="hidden"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 button:not(:disabled),
@@ -645,7 +656,76 @@ summary,
   display: none;
 }
 
+/* Keep the homepage category carousel scrollbar visible and draggable. */
+.category-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) var(--surface-elevated);
+  -webkit-overflow-scrolling: touch;
+}
+
+.category-scrollbar::-webkit-scrollbar {
+  display: block;
+  width: 0;
+  height: 7px;
+}
+
+.category-scrollbar::-webkit-scrollbar:vertical {
+  display: none;
+  width: 0;
+}
+
+.category-scrollbar::-webkit-scrollbar-track {
+  background: var(--surface-elevated);
+  border-radius: 999px;
+}
+
+.category-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--primary);
+  border: 1px solid var(--surface-elevated);
+  border-radius: 999px;
+}
+
+.category-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--primary-hover);
+}
+
 .snap-rail > * {
   flex-shrink: 0;
   scroll-snap-align: start;
+}
+
+
+/* First-visit logo intro: cover the page from first paint until the intro overlay takes over. */
+html[data-intro="pending"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 299;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at center, rgba(132, 108, 190, 0.22), rgba(17, 19, 27, 0.96) 68%),
+    #11131b;
+}
+
+
+/* Care Guide links act as buttons. Explicit unlayered colors are needed
+   because the global unlayered anchor reset wins over Tailwind utilities. */
+a.care-guide-action {
+  background-color: var(--primary);
+  color: var(--background);
+}
+
+a.care-guide-action:hover,
+a.care-guide-action:focus-visible {
+  background-color: var(--primary-hover);
+  color: var(--background);
+}
+
+a.care-guide-collection-link {
+  color: var(--muted);
+}
+
+a.care-guide-collection-link:hover,
+a.care-guide-collection-link:focus-visible {
+  color: var(--primary);
 }

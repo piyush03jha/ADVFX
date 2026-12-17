@@ -18,6 +18,10 @@ export interface CatalogCategory {
   id: string;
   name: string;
   slug: string;
+  parentId?: string | null;
+  gstRateBps?: number | null;
+  ordersEnabled?: boolean;
+  parent?: { ordersEnabled?: boolean } | null;
 }
 
 export interface CatalogPrice {
@@ -30,7 +34,7 @@ export interface CatalogPrice {
   endsAt?: string | null;
 }
 
-export interface CatalogVariantPrice {
+interface CatalogVariantPrice {
   id: string;
   currency: string;
   amountMinor: number;
@@ -42,13 +46,9 @@ export interface CatalogVariant {
   id: string;
   name: string;
   size?: string | null;
+  weightGrams?: number | null;
   sku?: string | null;
   isActive: boolean;
-  stock?: number;
-  reserved?: number;
-  lowStockAt?: number;
-  trackStock?: boolean;
-  allowBackorder?: boolean;
   price?: CatalogVariantPrice | null;
 }
 
@@ -57,6 +57,7 @@ export interface CatalogProduct {
   name: string;
   slug: string;
   createdAt?: string;
+  updatedAt?: string;
   description?: string | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
@@ -64,6 +65,7 @@ export interface CatalogProduct {
   canonicalUrl?: string | null;
   category?: CatalogCategory | null;
   status: "DRAFT" | "ACTIVE" | "ARCHIVED";
+  ordersEnabled?: boolean;
   isFeatured: boolean;
   isTrending: boolean;
   isBestseller: boolean;
@@ -72,14 +74,16 @@ export interface CatalogProduct {
   reviewCount?: number;
   badge?: string | null;
   material?: string | null;
-  scale?: string | null;
   dimensions?: string | null;
   height?: string | null;
   base?: string | null;
   packaging?: string | null;
   weight?: string | null;
   prices: CatalogPrice[];
+  saleCampaign?: { enabled: boolean; active: boolean; categoryId?: string | null; priceIncreaseBps: number; discountBps: number; startsAt?: string | null; endsAt?: string | null };
   variants?: CatalogVariant[];
+  /** false = not sold in sizes; one manual price. Missing means true. */
+  hasSizes?: boolean;
   media: CatalogMedia[];
   /** Legacy API fields used by older product records. */
   image?: string | null;
@@ -92,25 +96,14 @@ export interface CatalogProduct {
     purchaseCount: number;
     unitsSold: number;
   } | null;
-  inventory?: {
-    stock: number;
-    reserved: number;
-    lowStockAt: number;
-    trackStock: boolean;
-    allowBackorder: boolean;
-  } | null;
 }
 
 export interface StorefrontVariant {
   id: string;
   name: string;
   size?: string | null;
+  weightGrams?: number | null;
   sku?: string | null;
-  stock?: number;
-  reserved?: number;
-  lowStockAt?: number;
-  trackStock?: boolean;
-  allowBackorder?: boolean;
   price?: number;
   oldPrice?: number;
 }
@@ -121,15 +114,22 @@ export interface StorefrontProduct {
   slug: string;
   category: string;
   categorySlug?: string;
+  gstRateBps?: number | null;
   description: string;
   price: number;
   currency: string;
   oldPrice?: number;
+  saleActive?: boolean;
+  ordersEnabled: boolean;
+  /** false = not sold in sizes; the price is set manually by the admin. */
+  hasSizes: boolean;
+  saleDiscountPercent?: number;
   rating: number;
   reviewCount: number;
   image: string;
   images: string[];
   model: string;
+  highDetailModel?: string;
   format: string;
   fileSize: string;
   polygonCount: string;
@@ -138,7 +138,6 @@ export interface StorefrontProduct {
   discount?: string;
   tags: string[];
   material?: string | null;
-  scale?: string | null;
   dimensions?: string | null;
   height?: string | null;
   base?: string | null;
@@ -148,11 +147,6 @@ export interface StorefrontProduct {
   isFeatured: boolean;
   isTrending: boolean;
   isBestseller: boolean;
-  stock: number;
-  reserved: number;
-  lowStockAt: number;
-  trackStock: boolean;
-  allowBackorder: boolean;
   createdAt?: string;
   metrics: {
     views: number;
@@ -162,24 +156,30 @@ export interface StorefrontProduct {
   };
 }
 
-function mapVariant(variant: CatalogVariant): StorefrontVariant | null {
+function mapVariant(variant: CatalogVariant, saleCampaign?: CatalogProduct["saleCampaign"]): StorefrontVariant | null {
   if (!variant.isActive) return null;
 
   const price = variant.price?.isActive ? variant.price : null;
+  if (!price || !(price.amountMinor > 0)) return null;
+
+  const saleActive = saleCampaign?.active === true;
+  const saleListMinor = saleActive
+    ? Math.round(price.amountMinor * (10000 + Math.max(0, saleCampaign!.priceIncreaseBps)) / 10000)
+    : price.amountMinor;
+  const saleAmountMinor = saleActive
+    ? Math.round(saleListMinor * (10000 - Math.max(0, saleCampaign!.discountBps)) / 10000)
+    : price.amountMinor;
 
   return {
     id: variant.id,
     name: variant.name,
     size: variant.size,
+    weightGrams: variant.weightGrams ?? undefined,
     sku: variant.sku,
-    stock: variant.stock ?? 0,
-    reserved: variant.reserved ?? 0,
-    lowStockAt: variant.lowStockAt ?? 5,
-    trackStock: variant.trackStock ?? false,
-    allowBackorder: variant.allowBackorder ?? false,
-    price: price ? price.amountMinor / 100 : undefined,
-    oldPrice:
-      price?.compareAtMinor != null
+    price: saleAmountMinor / 100,
+    oldPrice: saleActive
+      ? saleListMinor / 100
+      : price?.compareAtMinor != null
         ? price.compareAtMinor / 100
         : undefined,
   };
@@ -189,34 +189,11 @@ function activePrice(product: CatalogProduct): CatalogPrice | undefined {
   const now = Date.now();
   const prices = product.prices ?? [];
 
-  const isCurrentlyActive = (
-    price: CatalogPrice & { startsAt?: string | null; endsAt?: string | null },
-  ) =>
-    price.isActive &&
-    (!price.startsAt || new Date(price.startsAt).getTime() <= now) &&
-    (!price.endsAt || new Date(price.endsAt).getTime() > now);
-
-  return (
-    prices.find(
-      (price) =>
-        price.currency === "INR" &&
-        isCurrentlyActive(
-          price as CatalogPrice & {
-            startsAt?: string | null;
-            endsAt?: string | null;
-          },
-        ),
-    ) ??
-    prices.find(
-      (price) =>
-        price.currency === "INR" &&
-        price.isActive,
-    ) ??
-    prices.find(
-      (price) => price.isActive,
-    ) ??
-    prices[0]
-  );
+  const current = prices.filter(price =>
+    price.isActive && price.amountMinor > 0 &&
+    (!price.startsAt || Date.parse(price.startsAt) <= now) &&
+    (!price.endsAt || Date.parse(price.endsAt) > now));
+  return current.find(price => price.currency === "INR") ?? current[0];
 }
 
 const PRODUCTION_ASSET_BASE_URL = "https://api.voxel3d.org";
@@ -269,39 +246,61 @@ function primaryImage(product: CatalogProduct): string {
   );
 }
 
-function primaryModel(product: CatalogProduct): string {
+const LIGHTWEIGHT_MODEL_LABEL = "Lightweight storefront 3D preview";
+const HIGH_DETAIL_MODEL_LABEL = "High-detail 3D model";
+function modelMedia(product: CatalogProduct) {
   const media = Array.isArray(product.media) ? product.media : [];
-  const models = media.filter(
-    (item) => item?.type === "MODEL_PREVIEW" && typeof item.url === "string" && item.url.trim(),
-  );
-
-  // Normalize legacy relative model paths (for example /products/model.glb)
-  // through the same asset proxy used by images before applying the production
-  // API host. assetUrl alone only rewrites /api/assets/* paths, so older stored
-  // model paths otherwise resolve against the storefront and return 404.
-  const resolveModel = (value?: string | null) => {
-    const normalized = resolveMediaUrl(value);
-    return normalized ? assetUrl(normalized) : "";
-  };
-
-  return (
-    resolveModel(models.find((media) => media.isPrimary)?.url) ||
-    resolveModel(models[0]?.url) ||
-    ""
-  );
+  return media.filter((item) => item?.type === "MODEL_PREVIEW" && typeof item.url === "string" && item.url.trim());
+}
+function modelUrl(url: string): string {
+  // Only normalize legacy keys. Keep existing proxy paths and signed URLs intact.
+  const value = url.trim();
+  return assetUrl(/^\/?(?:storage\/)?products\//.test(value) ? resolveMediaUrl(value) ?? "" : value);
+}
+function primaryModel(product: CatalogProduct): string {
+  const models = modelMedia(product);
+  const primary = models.find((media) => media.isPrimary) ?? models[0];
+  if (!primary) return "";
+  if (primary.altText === LIGHTWEIGHT_MODEL_LABEL) {
+    try {
+      const parsed = new URL(primary.url, "https://voxel3d.org");
+      if (parsed.pathname.startsWith("/api/assets/products/")) return parsed.pathname;
+    } catch { /* fall through */ }
+  }
+  return modelUrl(primary.url);
+}
+function highDetailModel(product: CatalogProduct): string | undefined {
+  const models = modelMedia(product);
+  const primary = models.find((media) => media.isPrimary) ?? models[0];
+  if (primary?.altText !== LIGHTWEIGHT_MODEL_LABEL) return undefined;
+  const hd = models.find((media) => media.altText === HIGH_DETAIL_MODEL_LABEL && media.url !== primary.url);
+  return hd ? modelUrl(hd.url) || undefined : undefined;
 }
 
 export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
   const price = activePrice(product);
-  const variantPrices = (product.variants ?? [])
+  const saleActive = product.saleCampaign?.active === true && (!product.saleCampaign.categoryId || product.saleCampaign.categoryId === product.category?.id || product.saleCampaign.categoryId === product.category?.parentId);
+  const saleListMinor = price && saleActive
+    ? Math.round(price.amountMinor * (10000 + Math.max(0, product.saleCampaign!.priceIncreaseBps)) / 10000)
+    : price?.amountMinor ?? 0;
+  const saleAmountMinor = saleActive
+    ? Math.round(saleListMinor * (10000 - Math.max(0, product.saleCampaign!.discountBps)) / 10000)
+    : price?.amountMinor ?? 0;
+  // Sizes off: variants are ignored and the product-level price is the only price.
+  const sizedVariants = product.hasSizes === false ? [] : (product.variants ?? []);
+  const variantPrices = sizedVariants
     .filter((variant) => variant.isActive)
     .map((variant) => {
       const variantPrice = variant.price;
-      if (!variantPrice?.isActive) return null;
+      if (!variantPrice?.isActive || !(variantPrice.amountMinor > 0)) return null;
 
       return {
-        amountMinor: variantPrice.amountMinor,
-        compareAtMinor: variantPrice.compareAtMinor ?? undefined,
+        amountMinor: saleActive
+          ? Math.round(Math.round(variantPrice.amountMinor * (10000 + Math.max(0, product.saleCampaign!.priceIncreaseBps)) / 10000) * (10000 - Math.max(0, product.saleCampaign!.discountBps)) / 10000)
+          : variantPrice.amountMinor,
+        compareAtMinor: saleActive
+          ? Math.round(variantPrice.amountMinor * (10000 + Math.max(0, product.saleCampaign!.priceIncreaseBps)) / 10000)
+          : variantPrice.compareAtMinor ?? undefined,
         currency: variantPrice.currency,
       };
     })
@@ -321,9 +320,10 @@ export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
     .sort((a, b) => a.amountMinor - b.amountMinor)[0]
     ?? variantPrices.sort((a, b) => a.amountMinor - b.amountMinor)[0];
 
-  const amount = lowestVariantPrice?.amountMinor ?? price?.amountMinor ?? 0;
-  const compareAt =
-    lowestVariantPrice?.compareAtMinor ?? price?.compareAtMinor ?? undefined;
+  const amount = lowestVariantPrice?.amountMinor ?? saleAmountMinor;
+  const compareAt = saleActive
+    ? (lowestVariantPrice?.compareAtMinor ?? saleListMinor)
+    : lowestVariantPrice?.compareAtMinor ?? price?.compareAtMinor ?? undefined;
   const currency = lowestVariantPrice?.currency ?? price?.currency ?? "INR";
 
   return {
@@ -333,18 +333,18 @@ export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
     isFeatured: product.isFeatured,
     isTrending: product.isTrending,
     isBestseller: product.isBestseller,
-    stock: product.inventory?.stock ?? 0,
-    reserved: product.inventory?.reserved ?? 0,
-    lowStockAt: product.inventory?.lowStockAt ?? 5,
-    trackStock: product.inventory?.trackStock ?? false,
-    allowBackorder: product.inventory?.allowBackorder ?? false,
     createdAt: product.createdAt,
     category: product.category?.name ?? "Uncategorized",
     categorySlug: product.category?.slug,
+    gstRateBps: product.category?.gstRateBps ?? null,
     description: product.description ?? "",
     price: amount / 100,
     currency,
     oldPrice: compareAt !== undefined ? compareAt / 100 : undefined,
+    saleActive,
+    hasSizes: product.hasSizes !== false,
+    ordersEnabled: product.ordersEnabled !== false && product.category?.ordersEnabled !== false && product.category?.parent?.ordersEnabled !== false,
+    saleDiscountPercent: saleActive ? product.saleCampaign!.discountBps / 100 : undefined,
     rating: product.rating ?? 0,
     reviewCount: product.reviewCount ?? 0,
     image: resolveMediaUrl(primaryImage(product)) ?? "/placeholder-product.webp",
@@ -353,6 +353,7 @@ export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .map((media) => resolveMediaUrl(media.url) ?? "/placeholder-product.webp"),
     model: primaryModel(product),
+    highDetailModel: highDetailModel(product),
     format: primaryModel(product) ? "GLB" : "Physical",
     fileSize: "",
     polygonCount: "",
@@ -364,7 +365,6 @@ export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
         : undefined,
     tags: (Array.isArray(product.tags) ? product.tags : []).map((item) => item.tag.name),
     material: product.material,
-    scale: product.scale,
     dimensions: product.dimensions,
     height: product.height,
     base: product.base,
@@ -376,8 +376,8 @@ export function mapCatalogProduct(product: CatalogProduct): StorefrontProduct {
       purchases: product.metrics?.purchaseCount ?? 0,
       unitsSold: product.metrics?.unitsSold ?? 0,
     },
-    variants: (product.variants ?? [])
-      .map(mapVariant)
+    variants: sizedVariants
+      .map((variant) => mapVariant(variant, saleActive ? product.saleCampaign : (product.saleCampaign ? { ...product.saleCampaign, active: false } : undefined)))
       .filter(
         (variant): variant is StorefrontVariant => Boolean(variant),
       ),

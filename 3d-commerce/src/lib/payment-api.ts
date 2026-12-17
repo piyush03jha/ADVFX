@@ -7,7 +7,7 @@ export type RazorpayOrder = {
   orderNumber: string;
 };
 
-export type VerifiedPayment = {
+type VerifiedPayment = {
   orderId: string;
   orderNumber: string;
   orderStatus: string;
@@ -60,19 +60,22 @@ export function createRazorpayOrder(orderId: string) {
   });
 }
 
-export function retryRazorpayPayment(orderId: string) {
-  return request<RazorpayOrder>("/api/payments/razorpay/retry", {
-    method: "POST",
-    body: JSON.stringify({ orderId }),
-  });
-}
-
-export type RazorpayCancelResult = {
+type RazorpayCancelResult = {
   orderId: string;
   status: string;
   refunded?: boolean;
   released?: boolean;
+  reconciliationPending?: boolean;
 };
+
+/**
+ * True when the API says an order can no longer be paid (cancelled, expired or
+ * already settled). Retrying with the same idempotency key would just return
+ * that dead order again, so callers must start a fresh order instead.
+ */
+export function isUnpayableOrderError(message: string) {
+  return /no longer awaiting payment|payment session has expired/i.test(message);
+}
 
 export function cancelRazorpayPayment(orderId: string) {
   return request<RazorpayCancelResult>("/api/payments/razorpay/cancel", {
@@ -94,7 +97,7 @@ export function verifyRazorpayPayment(input: {
 }
 
 
-export type CheckoutOrderStatus = {
+type CheckoutOrderStatus = {
   orderId: string;
   orderNumber: string;
   status: string;
@@ -104,9 +107,19 @@ export type CheckoutOrderStatus = {
   } | null;
 };
 
-export function getCheckoutOrderStatus(orderId: string) {
-  return request<CheckoutOrderStatus>(
+// The API's GET /checkout/orders/:id/status returns the order state as
+// `orderStatus`. Callers poll on `status`, so expose it under that name.
+type CheckoutOrderStatusResponse = Omit<CheckoutOrderStatus, "status"> & {
+  orderStatus?: string;
+  status?: string;
+};
+
+export async function getCheckoutOrderStatus(
+  orderId: string,
+): Promise<CheckoutOrderStatus> {
+  const data = await request<CheckoutOrderStatusResponse>(
     "/api/checkout/orders/" + encodeURIComponent(orderId) + "/status",
     { method: "GET" },
   );
+  return { ...data, status: data.orderStatus ?? data.status ?? "" };
 }

@@ -42,21 +42,25 @@ export type CheckoutQuote = {
     value: number;
   } | null;
   tax: {
-    ruleId: string;
-    name: string;
-    rateBps: number;
+    included: true;
+    amountMinor: number;
   } | null;
   summary: {
     subtotalMinor: number;
     shippingMinor: number;
     discountMinor: number;
+    saleDiscountMinor?: number;
+    couponDiscountMinor?: number;
     taxMinor: number;
+    roundingMinor?: number;
     totalMinor: number;
   };
   payment: {
     required: boolean;
     status: string;
     provider: string;
+    codAvailable?: boolean;
+    whatsappAvailable?: boolean;
   };
 };
 
@@ -102,6 +106,7 @@ export type CreatedOrder = {
   discountMinor: number;
   shippingMinor: number;
   taxMinor: number;
+  roundingMinor?: number;
   totalMinor: number;
   shippingAddress: CheckoutQuote["shippingAddress"];
   items: Array<{
@@ -128,6 +133,8 @@ export function createOrder(input: {
   shippingAddressId: string;
   couponCode?: string;
   idempotencyKey: string;
+  paymentProvider?: 'RAZORPAY' | 'COD';
+  whatsappOptIn?: boolean;
   quotedSubtotalMinor: number;
   quotedShippingMinor: number;
   quotedDiscountMinor: number;

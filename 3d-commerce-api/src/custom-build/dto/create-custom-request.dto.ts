@@ -6,12 +6,23 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from "class-validator";
 
 export class CreateCustomRequestDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  submissionKey: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  shippingAddressId: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
@@ -43,12 +54,13 @@ export class CreateCustomRequestDto {
   notes?: string;
 
   @IsString()
-  @IsIn(["person", "pet", "object", "vehicle", "character", "other"])
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, { message: "category must be a valid category slug" })
+  @MaxLength(40)
   category: string;
 
   @IsOptional()
   @IsString()
-  @IsIn(["half", "full"])
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, { message: "Select an available custom option" })
   bodyType?: string;
 
   @IsOptional()
@@ -58,7 +70,7 @@ export class CreateCustomRequestDto {
 
   @IsOptional()
   @IsString()
-  @IsIn(["single", "couple", "pet", "group"])
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, { message: "Select an available custom option" })
   subjectType?: string;
 
   @IsOptional()
@@ -74,8 +86,8 @@ export class CreateCustomRequestDto {
   petCount?: number;
 
   @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 1 })
-  @Min(0.1)
-  @Max(1000)
+  @IsInt()
+  @Min(5)
+  @Max(500)
   sizeCm: number;
 }

@@ -12,19 +12,6 @@ const LogoIntro = dynamic(() =>
   import("@/components/intro/LogoIntro").then((m) => m.LogoIntro),
 );
 
-const PLAYED_KEY = "voxel-intro-played";
-
-function hasPlayedIntro() {
-  for (const getStore of [() => window.localStorage, () => window.sessionStorage]) {
-    try {
-      if (getStore().getItem(PLAYED_KEY) === "1") return true;
-    } catch {
-      // Storage can be blocked; LogoIntro handles the same case safely.
-    }
-  }
-  return false;
-}
-
 export function SiteChrome() {
   const pathname = usePathname();
   const [showIntro, setShowIntro] = useState(false);
@@ -32,11 +19,14 @@ export function SiteChrome() {
   useEffect(() => {
     if (pathname !== "/") {
       setShowIntro(false);
+      document.documentElement.removeAttribute("data-intro");
       return;
     }
 
     const forceReplay = new URLSearchParams(window.location.search).get("intro") === "1";
-    setShowIntro(forceReplay || !hasPlayedIntro());
+    const play = forceReplay;
+    setShowIntro(play);
+    if (!play) document.documentElement.removeAttribute("data-intro");
   }, [pathname]);
 
   if (pathname === "/admin" || pathname.startsWith("/admin/")) return null;

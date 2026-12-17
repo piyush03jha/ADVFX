@@ -56,7 +56,7 @@ export class CategoriesService {
     const categories = await this.prisma.category.findMany({
       where: includeInactive ? undefined : { isActive: true },
       orderBy: [{ parentId: 'asc' }, { sortOrder: 'asc' }, { name: 'asc' }],
-      include: { ...this.productCountSelect(!includeInactive), parent: { select: { id: true, name: true, slug: true } }, children: { orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], include: this.productCountSelect(!includeInactive) } },
+      include: { ...this.productCountSelect(!includeInactive), parent: { select: { id: true, name: true, slug: true } }, children: { ...(includeInactive ? {} : { where: { isActive: true } }), orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], include: this.productCountSelect(!includeInactive) } },
     });
 
     return categories.map((category) => ({
@@ -148,7 +148,20 @@ export class CategoriesService {
       throw new BadRequestException('Uploaded file is not a valid image');
     }
 
-    const stored = await this.storage.saveCategoryImage(id, file.originalname, file.buffer);
+    // Category cards render at most ~280 CSS px wide, so keep 2x for retina and
+    // store a small WebP instead of the multi-MB original upload.
+    let optimizedImage: Buffer;
+    try {
+      optimizedImage = await sharp(file.buffer)
+        .rotate()
+        .resize({ width: 640, height: 854, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 80, effort: 5 })
+        .toBuffer();
+    } catch {
+      throw new BadRequestException('Unable to optimize the uploaded image');
+    }
+    const baseName = file.originalname.replace(/\.[^/.]+$/, '') || 'category-image';
+    const stored = await this.storage.saveCategoryImage(id, `${baseName}.webp`, optimizedImage);
 
     try {
       const updated = await this.prisma.category.update({
@@ -388,7 +401,12 @@ export class CategoriesService {
     return { ok: true, dryRun: false, summary: { ...preview, ...result }, errors: [] };
   }
 
-  async remove(id: string) {
+  /**
+   * Default: a category that still holds draft/live products is deactivated, an empty one is deleted.
+   * With `permanent` the category is always deleted; its products stay and simply become uncategorized
+   * (Product.categoryId is SET NULL). Subcategories must be moved or deleted first.
+   */
+  async remove(id: string, permanent = false) {
     // Count every non-archived product so a category that still holds draft or
     // live products is deactivated instead of deleted.
     const category = await this.findOne(id, false);
@@ -398,7 +416,7 @@ export class CategoriesService {
       throw new ConflictException('Move or remove subcategories before deleting this category');
     }
 
-    if (category._count.products > 0) {
+    if (!permanent && category._count.products > 0) {
       return this.prisma.category.update({
         where: { id },
         data: { isActive: false },
@@ -406,6 +424,6 @@ export class CategoriesService {
     }
 
     await this.prisma.category.delete({ where: { id } });
-    return { message: 'Category deleted successfully' };
+    return { message: 'Category deleted successfully', uncategorizedProducts: category._count.products };
   }
 }

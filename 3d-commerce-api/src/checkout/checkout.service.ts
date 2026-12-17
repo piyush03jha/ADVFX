@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CheckoutQuoteDto } from './dto/checkout-quote.dto';
 import { PricingService } from '../pricing/pricing.service';
+import { codAvailable } from '../orders/cod';
+import { whatsappEnabled } from '../notifications/whatsapp-order';
 
 @Injectable()
 export class CheckoutService {
@@ -62,18 +64,17 @@ export class CheckoutService {
             estimatedMaxDays: null,
           },
       promotion: quote.promotion,
-      tax: quote.taxRule
-        ? {
-            ruleId: quote.taxRule.id,
-            name: quote.taxRule.name,
-            rateBps: quote.taxRule.rateBps,
-          }
-        : null,
+      tax: {
+        included: true,
+        amountMinor: quote.summary.taxMinor,
+      },
       summary: quote.summary,
       payment: {
         required: true,
         status: 'NOT_STARTED',
         provider: 'RAZORPAY',
+        codAvailable: codAvailable(address.country, quote.currency),
+        whatsappAvailable: whatsappEnabled(),
       },
     };
   }

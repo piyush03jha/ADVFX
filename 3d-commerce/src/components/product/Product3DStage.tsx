@@ -1,11 +1,14 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
-import { Environment, Lightformer, OrbitControls, useGLTF } from "@react-three/drei";
+import { AdaptiveDpr, Environment, Lightformer, OrbitControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { ModelErrorBoundary } from "@/components/3d/ModelErrorBoundary";
 import { useModelUrl } from "@/lib/useModelUrl";
+import { useSmoothProgress } from "@/lib/useSmoothProgress";
+import "@/lib/gltf-decoders";
+
 
 interface Product3DStageProps {
   model: string;
@@ -83,9 +86,11 @@ function prepareModelMaterials(model: THREE.Object3D): ModelTone {
 function LoadedProductModel({
   blobUrl,
   onTone,
+  onReady,
 }: {
   blobUrl: string;
   onTone: (tone: ModelTone) => void;
+  onReady: () => void;
 }) {
   const { scene } = useGLTF(blobUrl, true, true);
 
@@ -116,19 +121,24 @@ function LoadedProductModel({
 
   useEffect(() => {
     onTone(tone);
-  }, [tone, onTone]);
+    onReady();
+  }, [tone, onReady, onTone]);
 
+  useEffect(() => () => {
+    normalizedScene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh && mesh.material) for (const material of materialsOf(mesh)) material.dispose();
+    });
+  }, [normalizedScene]);
   return <primitive object={normalizedScene} dispose={null} />;
 }
 
-function ProductModel({ model, onTone }: { model: string; onTone: (tone: ModelTone) => void }) {
-  const { blobUrl } = useModelUrl(model);
-
-  // Keep the URL-loading state in its own component. Once the URL is ready,
+function ProductModel({ blobUrl, onTone, onReady }: { blobUrl: string | null; onTone: (tone: ModelTone) => void; onReady: () => void }) {
+  // Keep the URL-loading state in the stage. Once the URL is ready,
   // LoadedProductModel mounts and runs its GLTF and memo hooks consistently.
   if (!blobUrl) return null;
 
-  return <LoadedProductModel blobUrl={blobUrl} onTone={onTone} />;
+  return <LoadedProductModel blobUrl={blobUrl} onTone={onTone} onReady={onReady} />;
 }
 
 function ModelLoadingFallback() {
@@ -241,7 +251,41 @@ export default function Product3DStage({
   const isDark = theme === "dark";
   const [contextLost, setContextLost] = useState(false);
   const [tone, setTone] = useState<ModelTone>("mid");
+  const [modelReady, setModelReady] = useState(false);
+  const { blobUrl, progress, error, retry } = useModelUrl(model);
+  const [displayedBlob, setDisplayedBlob] = useState<string | null>(null);
+  const [decodeError, setDecodeError] = useState(false);
+  const [decodeAttempt, setDecodeAttempt] = useState(0);
   const background = stageBackground(isDark, tone);
+  const handleModelReady = useCallback(() => setModelReady(true), []);
+
+  // Download fills the first 90% of the bar; building the scene (parsing, decoding,
+  // uploading to the GPU) fills the rest. Both creep forward while they wait.
+  const downloaded = Boolean(blobUrl);
+  const displayProgress = useSmoothProgress(
+    downloaded ? 97 : Math.min(progress, 100) * 0.9,
+    downloaded ? 99 : 90,
+    modelReady,
+  );
+
+  useEffect(() => { setDecodeError(false); }, [model]);
+  useEffect(() => {
+    if (blobUrl && blobUrl !== displayedBlob) {
+      setModelReady(false);
+      setDecodeError(false);
+      setDisplayedBlob(blobUrl);
+    }
+  }, [blobUrl, displayedBlob]);
+  const switching = Boolean(displayedBlob && blobUrl !== displayedBlob);
+  const handleDecodeError = useCallback(() => setDecodeError(true), []);
+  const retryModel = () => {
+    if (decodeError && displayedBlob) {
+      useGLTF.clear(displayedBlob);
+      setDecodeError(false);
+      setModelReady(false);
+      setDecodeAttempt((value) => value + 1);
+    } else retry();
+  };
 
   return (
     <div
@@ -253,7 +297,8 @@ export default function Product3DStage({
     >
       <Canvas
         camera={{ position: [0, 0, 4], fov: 34, near: 0.01, far: 100 }}
-        dpr={1}
+        // Keep mobile rendering crisp on high-density screens; AdaptiveDpr can lower it if needed.
+        dpr={[1, 1.5]}
         frameloop="demand"
         gl={{
           antialias: false,
@@ -263,6 +308,7 @@ export default function Product3DStage({
         }}
         performance={{ min: 0.25, max: 1, debounce: 200 }}
       >
+        <AdaptiveDpr pixelated={false} />
         <WebGLContextMonitor
           onLost={() => setContextLost(true)}
           onRestored={() => setContextLost(false)}
@@ -276,6 +322,8 @@ export default function Product3DStage({
         <StudioEnvironment />
 
         <ModelErrorBoundary
+          key={(displayedBlob ?? "empty") + ":" + decodeAttempt}
+          onError={handleDecodeError}
           fallback={
             <mesh>
               <planeGeometry args={[0, 0]} />
@@ -283,7 +331,7 @@ export default function Product3DStage({
           }
         >
           <Suspense fallback={<ModelLoadingFallback />}>
-            <ProductModel model={model} onTone={setTone} />
+            <ProductModel blobUrl={displayedBlob} onTone={setTone} onReady={handleModelReady} />
           </Suspense>
         </ModelErrorBoundary>
 
@@ -306,6 +354,27 @@ export default function Product3DStage({
           reverseOrbit
         />
       </Canvas>
+
+      {(!modelReady || switching || Boolean(error) || decodeError) && !contextLost && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/50 px-8 text-center">
+          <div className="w-full max-w-xs">
+            {error || decodeError ? (
+              <>
+                <p className="text-xs font-medium">Unable to load the 3D preview.</p>
+                <button type="button" onClick={retryModel} className="mt-3 rounded-full border border-primary/40 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.14em] text-primary">Retry 3D preview</button>
+              </>
+            ) : (
+              <>
+                <p className="text-[10px] font-medium uppercase tracking-[0.16em]">{downloaded ? "Preparing 3D scene" : "Downloading 3D model"}</p>
+                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-black/15 dark:bg-white/15">
+                  <div className="h-full rounded-full bg-primary transition-[width] duration-150 ease-out" style={{ width: `${Math.max(2, displayProgress)}%` }} />
+                </div>
+                <p className="mt-2 text-[10px] tabular-nums text-muted">{displayProgress}%</p>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {contextLost && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-inherit/90 px-6 text-center backdrop-blur-sm">

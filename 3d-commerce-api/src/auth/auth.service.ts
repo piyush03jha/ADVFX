@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -81,6 +82,12 @@ export class AuthService {
       `;
 
       return created;
+    }).catch((error: unknown) => {
+      // The unique email index is the concurrency arbiter. Simultaneous registrations return 409.
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002') {
+        throw new ConflictException('An account with this email already exists.');
+      }
+      throw error;
     });
 
     const verificationToken = await this.createEmailVerificationToken(user.id);
@@ -136,7 +143,7 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
-      select: { id: true, email: true, name: true, role: true, isActive: true },
+      select: { id: true, email: true, name: true, phone: true, role: true, isActive: true },
     });
 
     if (!user || !user.isActive || user.role !== ('CUSTOMER' as UserRole)) {
@@ -386,10 +393,18 @@ export class AuthService {
       LIMIT 1
     `;
 
-    if (
-      !credentials[0] ||
-      !(await verifyPassword(currentPassword, credentials[0].passwordHash))
-    ) {
+    if (!credentials[0]) {
+      // Accounts created through Google sign-in have no password to confirm.
+      // A password may only be created through the emailed reset link, which
+      // proves control of the mailbox, never through this form.
+      throw new BadRequestException({
+        message:
+          'This account signs in with Google and has no password yet. Use "Set password by email" to create one.',
+        code: 'PASSWORD_NOT_SET',
+      });
+    }
+
+    if (!(await verifyPassword(currentPassword, credentials[0].passwordHash))) {
       throw new UnauthorizedException('Current password is incorrect.');
     }
 
@@ -440,16 +455,24 @@ export class AuthService {
     const passwordHash = await hashPassword(password);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`
-        UPDATE "CustomerCredential"
-        SET "passwordHash" = ${passwordHash}, "updatedAt" = CURRENT_TIMESTAMP
-        WHERE "userId" = ${record.userId}
-      `;
-
-      await tx.$executeRaw`
+      // Claim the token before writing credentials. Concurrent requests must
+      // not both reset the password using the same email link.
+      const claimed = await tx.$executeRaw`
         UPDATE "AuthPasswordResetToken"
         SET "usedAt" = CURRENT_TIMESTAMP
         WHERE "id" = ${record.id}
+          AND "usedAt" IS NULL
+          AND "expiresAt" > CURRENT_TIMESTAMP
+      `;
+      if (claimed !== 1) throw new UnauthorizedException('Invalid or expired password reset token.');
+
+      // Google-only accounts have no credential row yet; the emailed token is
+      // the verification that lets one be created.
+      await tx.$executeRaw`
+        INSERT INTO "CustomerCredential" ("id", "userId", "passwordHash", "createdAt", "updatedAt")
+        VALUES (${randomUUID()}, ${record.userId}, ${passwordHash}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT ("userId")
+        DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash", "updatedAt" = CURRENT_TIMESTAMP
       `;
 
       await tx.$executeRaw`
@@ -676,9 +699,16 @@ export class AuthService {
     id: string;
     email: string;
     name: string | null;
+    phone?: string | null;
     role: UserRole;
   }): AuthenticatedUser {
-    return { id: user.id, email: user.email, name: user.name, role: user.role };
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      phone: user.phone ?? null,
+      role: user.role,
+    };
   }
 }
 

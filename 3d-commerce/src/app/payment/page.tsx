@@ -30,6 +30,7 @@ import {
   verifyRazorpayPayment,
   getCheckoutOrderStatus,
   type RazorpayOrder,
+  isUnpayableOrderError,
 } from "@/lib/payment-api";
 import { getCountry, type CountryCode } from "@/config/countries";
 import { resolveMediaUrl } from "@/lib/media-url";
@@ -57,6 +58,9 @@ export default function PaymentPage() {
   const [quote, setQuote] = useState<CheckoutQuote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [checkoutReady, setCheckoutReady] = useState(false);
+  const [paymentProvider, setPaymentProvider] = useState<"RAZORPAY" | "COD">("RAZORPAY");
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
+  const cod = paymentProvider === "COD";
 
   const displayItems = draft?.checkoutDisplayItems ?? cartItems;
   const selectedItems = useMemo(
@@ -138,7 +142,8 @@ export default function PaymentPage() {
       return;
     }
 
-    if (!window.Razorpay) {
+    if (cod && !quote.payment.codAvailable) { setQuoteError("Cash on delivery is unavailable."); return; }
+    if (!cod && !window.Razorpay) {
       setQuoteError("Secure payment checkout is still loading. Please try again.");
       return;
     }
@@ -164,7 +169,20 @@ export default function PaymentPage() {
         quotedTotalMinor: quote.summary.totalMinor,
         quotedCurrency: quote.currency,
         items: selectedItems,
+        paymentProvider: cod ? "COD" : "RAZORPAY",
+        whatsappOptIn: whatsappOptIn && quote.payment.whatsappAvailable === true,
       });
+
+      if (order.payment?.provider === "COD" && ["CONFIRMED", "PROCESSING", "READY_TO_SHIP", "SHIPPED", "DELIVERED"].includes(order.status)) {
+        setPaymentState("confirmed");
+        try {
+          window.localStorage.removeItem(DRAFT_KEY);
+          window.localStorage.removeItem("forma-buy-now");
+        } catch { /* order already confirmed */ }
+        router.push("/order/confirmation?order=" + encodeURIComponent(order.id));
+        return;
+      }
+      if (cod) throw new Error("COD order could not be confirmed. Please check My Orders before trying again.");
 
       const razorpayOrder: RazorpayOrder = await createRazorpayOrder(order.id);
 
@@ -200,26 +218,52 @@ export default function PaymentPage() {
             ondismiss: () => {
               void cancelRazorpayPayment(order.id)
                 .then((result) => {
+                  if (result.status === "CONFIRMED") {
+                    // The payment was captured while the popup was closing, so
+                    // this order is paid. Never tell the customer it was cancelled.
+                    setPaymentState("confirmed");
+                    try {
+                      window.localStorage.removeItem(DRAFT_KEY);
+                      window.localStorage.removeItem("forma-buy-now");
+                    } catch {
+                      // Ignore local storage cleanup failures.
+                    }
+                    router.push(
+                      "/order/confirmation?order=" + encodeURIComponent(order.id),
+                    );
+                    return;
+                  }
+
+                  if (
+                    result.released ||
+                    result.status === "CANCELLED" ||
+                    result.status === "REFUNDED"
+                  ) {
+                    // The order is closed. Let the customer pay again, with a
+                    // fresh idempotency key so we don't get this dead order back.
+                    setIdempotencyKey(null);
+                    setPaymentState("idle");
+                    setQuoteError(
+                      result.refunded
+                        ? "Payment was cancelled and refunded."
+                        : "Payment was cancelled. Your items are available for checkout again.",
+                    );
+                    return;
+                  }
+
+                  // The server could not settle the payment yet; keep checking.
+                  setPaymentState("pending");
                   setQuoteError(
-                    result.refunded
-                      ? "Payment was cancelled and refunded."
-                      : "Payment was cancelled. Your items are available for checkout again.",
+                    "We are confirming your payment status. This page will update automatically.",
                   );
                 })
                 .catch(() => {
+                  setPaymentState("pending");
                   setQuoteError(
-                    "Payment was cancelled. We are reconciling the payment status in the background.",
+                    "We are reconciling the payment status in the background. This page will update automatically.",
                   );
                 })
-                .finally(() => {
-                  try {
-                    window.localStorage.removeItem(DRAFT_KEY);
-                    window.localStorage.removeItem("forma-buy-now");
-                  } catch {
-                    // Ignore local storage cleanup failures.
-                  }
-                  finish();
-                });
+                .finally(finish);
             },
           },
           handler: (response) => {
@@ -271,8 +315,37 @@ export default function PaymentPage() {
         checkout.open();
       });
     } catch (cause) {
-      setPaymentState("failed");
-      setQuoteError(cause instanceof Error ? cause.message : "Unable to start secure payment.");
+      const message = cause instanceof Error ? cause.message : "Unable to start secure payment.";
+      if (message.includes("Cart changed while checkout was loading")) {
+        // The cart can change after the payment page quote was loaded. Refresh
+        // the server quote, but never silently charge the newly calculated amount.
+        try {
+          const refreshedQuote = await getCheckoutQuote(
+            draft.addressId,
+            draft.couponCode,
+            selectedItems,
+          );
+          setQuote(refreshedQuote);
+          setPaymentState("idle");
+          setQuoteError(
+            "Your cart changed during checkout. We refreshed the total; review it and select Pay again to continue.",
+          );
+        } catch (refreshCause) {
+          setPaymentState("failed");
+          setQuote(null);
+          setQuoteError(
+            refreshCause instanceof Error
+              ? refreshCause.message
+              : "Your cart changed and the updated total could not be loaded. Please return to checkout.",
+          );
+        }
+      } else {
+        // A cancelled/expired order can never be paid; the next attempt needs
+        // a new order, so drop the old idempotency key.
+        if (isUnpayableOrderError(message)) setIdempotencyKey(null);
+        setPaymentState("failed");
+        setQuoteError(message);
+      }
     } finally {
       setProcessing(false);
     }
@@ -303,6 +376,7 @@ export default function PaymentPage() {
         }
 
         if (status.status === "CANCELLED" || status.status === "REFUNDED") {
+          setIdempotencyKey(null);
           setPaymentState("failed");
           setQuoteError("The payment could not be confirmed. Please start checkout again.");
           return;
@@ -395,7 +469,7 @@ export default function PaymentPage() {
                   </h1>
 
                   <p className="mt-3 max-w-xl text-sm leading-6 text-muted">
-                    Complete payment securely with Razorpay.
+                    Choose online payment or cash on delivery when available.
                   </p>
                 </div>
 
@@ -472,7 +546,10 @@ export default function PaymentPage() {
                           src={resolveMediaUrl(item.product.image) ?? "/placeholder-product.webp"}
                           alt={item.product.name}
                           fill
-                          unoptimized={resolveMediaUrl(item.product.image)?.startsWith("/api/assets/")}
+                          unoptimized={
+                            resolveMediaUrl(item.product.image)?.startsWith("/api/assets/") ||
+                            !resolveMediaUrl(item.product.image)?.startsWith("/")
+                          }
                           sizes="64px"
                           className="object-cover"
                         />
@@ -508,7 +585,7 @@ export default function PaymentPage() {
                       <SummaryRow label="Discount" value={"-" + formatQuoteMoney(quote.summary.discountMinor, quote.currency)} positive />
                     ) : null}
                     {quote.summary.taxMinor > 0 ? (
-                      <SummaryRow label="Tax" value={formatQuoteMoney(quote.summary.taxMinor, quote.currency)} />
+                      <SummaryRow label="GST" value={formatQuoteMoney(quote.summary.taxMinor, quote.currency)} />
                     ) : null}
                   </div>
                 ) : null}
@@ -527,6 +604,13 @@ export default function PaymentPage() {
                   </span>
                 </div>
 
+                {(quote?.payment.codAvailable || cod) && <fieldset disabled={processing || Boolean(idempotencyKey)} className="mt-5 space-y-2 rounded-xl border border-border p-3 text-xs">
+                  <legend className="px-1 font-medium text-foreground">Payment method</legend>
+                  <label className="flex items-center gap-2"><input type="radio" name="payment-provider" checked={!cod} onChange={() => setPaymentProvider("RAZORPAY")} /> Pay online (Razorpay)</label>
+                  <label className="flex items-center gap-2"><input type="radio" name="payment-provider" checked={cod} disabled={!quote?.payment.codAvailable} onChange={() => setPaymentProvider("COD")} /> Cash on delivery</label>
+                  {cod && <p className="text-muted">Pay the full order total to the courier when delivered.</p>}
+                </fieldset>}
+                {quote?.payment.whatsappAvailable && <label className="mt-4 flex items-start gap-2 text-xs text-muted"><input type="checkbox" checked={whatsappOptIn} disabled={processing} onChange={(event) => setWhatsappOptIn(event.target.checked)} /> <span>I agree to receive order confirmation, shipping and delivery updates on WhatsApp at my delivery number ({quote.shippingAddress.phone}). Optional; no marketing messages.</span></label>}
                 <Button
                   type="button"
                   size="lg"
@@ -536,7 +620,7 @@ export default function PaymentPage() {
                     paymentState === "confirmed" ||
                     !quote ||
                     quote.summary.totalMinor <= 0 ||
-                    !checkoutReady
+                    (!cod && !checkoutReady) || (cod && !quote?.payment.codAvailable)
                   }
                   onClick={() => void handlePay()}
                   className="mt-6 w-full"
@@ -544,16 +628,16 @@ export default function PaymentPage() {
                   {paymentState === "pending"
                     ? "Confirming payment…"
                     : paymentState === "confirmed"
-                      ? "Payment confirmed"
+                      ? "Order confirmed"
                       : processing
-                        ? "Opening secure checkout…"
-                        : !checkoutReady
+                        ? cod ? "Placing order…" : "Opening secure checkout…"
+                        : cod ? "Place COD order" : !checkoutReady
                           ? "Loading secure checkout…"
                           : "Pay " + (total ? formatQuoteMoney(total.amountMinor, total.currency) : "")}
                 </Button>
 
                 <p className="mt-3 text-center text-[11px] leading-4 text-muted">
-                  Your order is confirmed only after successful server-side payment verification.
+                  {cod ? "Your order will be confirmed now; payment is due on delivery." : "Your order is confirmed only after successful server-side payment verification."}
                 </p>
               </aside>
             </div>

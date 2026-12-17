@@ -1,5 +1,6 @@
 import {
   Body,
+  Headers,
   Req,
   BadRequestException,
   Res,
@@ -19,7 +20,6 @@ import { AdminGuard } from '../auth/guards/admin.guard';
 import { CreateMediaDto } from './dto/create-media.dto';
 import { CreateProductDto } from './dto/create-product.dto';
 import { CreateProductReviewDto } from './dto/create-product-review.dto';
-import { UpdateInventoryDto } from './dto/update-inventory.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { UpsertPriceDto } from './dto/upsert-price.dto';
 import { UpsertVariantDto } from './dto/upsert-variant.dto';
@@ -35,7 +35,9 @@ export class ProductsController {
   ) {}
 
   @Get()
-  findAll() {
+  findAll(@Query('view') view?: string) {
+    if (view === 'home') return this.productsService.homeCatalog();
+    if (view === 'search') return this.productsService.searchIndex();
     return this.productsService.findAll();
   }
 
@@ -72,8 +74,10 @@ export class ProductsController {
   }
 
   @Post(':id/view')
-  recordView(@Param('id') id: string) {
-    return this.productsService.recordView(id);
+  recordView(@Param('id') id: string, @Req() req: FastifyRequest) {
+    const userAgent = req.headers['user-agent'];
+    const identity = `${req.ip}| ${Array.isArray(userAgent) ? userAgent.join(',') : userAgent ?? ''}`;
+    return this.productsService.recordView(id, identity);
   }
 
   @UseGuards(AuthGuard, AdminGuard)
@@ -153,8 +157,8 @@ export class ProductsController {
 
   @UseGuards(AuthGuard, AdminGuard)
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
-    return this.productsService.update(id, dto);
+  update(@Param('id') id: string, @Body() dto: UpdateProductDto, @Headers('prefer') prefer?: string) {
+    return this.productsService.update(id, dto, prefer === 'return=minimal');
   }
 
   @UseGuards(AuthGuard, AdminGuard)
@@ -192,12 +196,6 @@ export class ProductsController {
   @Delete(':id/variants/:variantId')
   removeVariant(@Param('id') id: string, @Param('variantId') variantId: string) {
     return this.productsService.removeVariant(id, variantId);
-  }
-
-  @UseGuards(AuthGuard, AdminGuard)
-  @Patch(':id/inventory')
-  updateInventory(@Param('id') id: string, @Body() dto: UpdateInventoryDto) {
-    return this.productsService.updateInventory(id, dto);
   }
 
   @UseGuards(AuthGuard, AdminGuard)

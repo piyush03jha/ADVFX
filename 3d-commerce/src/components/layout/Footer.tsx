@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { SOCIAL_LINKS } from "@/lib/site";
+import { useWhatsAppConfig } from "@/lib/whatsapp";
 import {
   IconArrowUpRight,
   IconMail,
@@ -12,6 +13,7 @@ import {
 } from "@tabler/icons-react";
 
 const collections = [
+  { label: "Shop all 3D printed models", href: "/shop" },
   { label: "Bestsellers", href: "/#best-sellers" },
   { label: "New Arrivals", href: "/#new-arrivals" },
   { label: "Categories", href: "/#categories" },
@@ -23,6 +25,8 @@ const helpLinks = [
   { label: "FAQ", href: "/faq" },
   { label: "Shipping & Returns", href: "/shipping" },
   { label: "Care Guide", href: "/care" },
+  { label: "3D Printing Services", href: "/3d-printing-services" },
+  { label: "3D Printing Guides", href: "/blog" },
   { label: "Custom Orders", href: "/custom" },
   { label: "Contact", href: "/contact" },
 ];
@@ -34,6 +38,7 @@ const legalLinks = [
 ];
 
 export function Footer() {
+  const whatsapp = useWhatsAppConfig();
   const currentYear = new Date().getFullYear();
 
   return (
@@ -59,7 +64,7 @@ export function Footer() {
               </Link>
 
               <p className="mt-4 max-w-xs text-xs leading-5 text-muted sm:mt-5 sm:text-sm sm:leading-6">
-                Premium physical 3D models, collectibles, and custom creations built with obsessive attention to detail.
+                Voxel3D sells real 3D printed models, collectibles and custom figures, made with close attention to detail.
               </p>
 
               <Link
@@ -102,12 +107,12 @@ export function Footer() {
                   >
                     Contact support
                   </ContactItem>
-                  {process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ? (
+                  {whatsapp.number ? (
                     <ContactItem
                       icon={IconBrandWhatsapp}
-                      href={`https://wa.me/${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER.replace(/\D/g, "")}`}
+                      href={`https://wa.me/${whatsapp.number}`}
                     >
-                      WhatsApp: +{process.env.NEXT_PUBLIC_WHATSAPP_NUMBER.replace(/\D/g, "")}
+                      WhatsApp: +{whatsapp.number}
                     </ContactItem>
                   ) : null}
                   <ContactItem icon={IconMapPin}>New Delhi, India</ContactItem>
@@ -124,6 +129,7 @@ export function Footer() {
                     className="flex h-9 w-9 items-center justify-center rounded-full border border-border text-muted transition-colors duration-300 hover:border-primary hover:text-primary"
                   >
                     <IconBrandInstagram size={17} stroke={1.7} />
+                    <span className="sr-only">Voxel3D on Instagram</span>
                   </a>
                   <a
                     href={SOCIAL_LINKS.youtube}
@@ -133,6 +139,7 @@ export function Footer() {
                     className="flex h-9 w-9 items-center justify-center rounded-full border border-border text-muted transition-colors duration-300 hover:border-primary hover:text-primary"
                   >
                     <IconBrandYoutube size={17} stroke={1.7} />
+                    <span className="sr-only">Voxel3D on YouTube</span>
                   </a>
                 </div>
               </div>
@@ -143,7 +150,7 @@ export function Footer() {
 
           <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
             <p className="max-w-[280px] text-[8px] uppercase leading-4 tracking-[0.1em] text-muted-foreground sm:max-w-none sm:text-[9px]">
-              © {currentYear} Voxel3D Studios Pvt. Ltd. All rights reserved.
+              © {currentYear} VOXEL 3D. CRAFTED WITH PRECISION.
             </p>
 
             <div className="flex flex-wrap gap-x-4 gap-y-2 sm:gap-x-5">
@@ -161,9 +168,10 @@ export function Footer() {
         </div>
 
         <div aria-hidden="true" className="pointer-events-none select-none overflow-hidden px-5 text-center">
-          <span className="block translate-y-[18%] whitespace-nowrap font-serif text-[27vw] font-semibold leading-none tracking-[-0.08em] text-foreground/[0.025] sm:text-[18vw]">
-            Voxel3D
-          </span>
+          <span
+            data-watermark="Voxel3D"
+            className="block translate-y-[18%] whitespace-nowrap font-serif text-[27vw] font-semibold leading-none tracking-[-0.08em] text-foreground/[0.025] after:content-[attr(data-watermark)] sm:text-[18vw]"
+          />
         </div>
       </div>
     </footer>

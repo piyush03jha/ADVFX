@@ -43,7 +43,7 @@ function LoginPageContent() {
     try {
       // loginUser validates the BFF response and only resolves after the
       // authentication cookie has been issued successfully.
-      await loginUser(email, password, authCaptchaToken, provider === "math" ? captchaAnswer : "");
+      await loginUser(email, password, authCaptchaToken, provider === "math" ? captchaAnswer : "", remember);
 
       // Update the in-memory auth state first, then navigate. Awaiting this
       // avoids leaving the login screen while the provider still sees the user
@@ -65,9 +65,9 @@ function LoginPageContent() {
   }
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-background text-foreground">
+    <main className="relative min-h-dvh overflow-hidden bg-background text-foreground">
       <Navbar />
-      <section className="relative mx-auto flex min-h-screen w-full max-w-7xl items-center px-4 pb-12 pt-28 sm:px-6 sm:pt-32 lg:px-8">
+      <section className="relative mx-auto flex min-h-dvh w-full max-w-7xl items-center px-4 pb-12 pt-28 sm:px-6 sm:pt-32 lg:px-8">
         <div className="grid w-full overflow-hidden rounded-[2rem] border border-border bg-[linear-gradient(135deg,rgb(from var(--foreground) r g b / 0.065),rgb(from var(--background) r g b / 0.02)_48%,rgb(from var(--primary) r g b / 0.07))] shadow-[0_32px_120px_rgba(0,0,0,0.3)] lg:grid-cols-[1.05fr_0.95fr]">
           <div className="relative hidden min-h-[690px] overflow-hidden border-r border-border lg:flex lg:flex-col lg:justify-between lg:p-12">
             <div><div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/[0.07] px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.18em] text-primary"><IconSparkles size={13} />Private studio access</div><h1 className="mt-8 max-w-xl font-serif text-5xl leading-[0.98] tracking-[-0.055em] xl:text-6xl">Your collection,<span className="block text-primary">beautifully personal.</span></h1><p className="mt-6 max-w-md text-sm leading-7 text-muted">Sign in to manage orders, follow production progress and keep your custom creations in one place.</p></div>
@@ -82,6 +82,7 @@ function LoginPageContent() {
               <label className="block"><div className="mb-2 flex items-center justify-between"><span className="text-[11px] font-medium uppercase tracking-[0.15em] text-muted">Password</span><Link href="/forgot-password" className="text-[11px] text-muted hover:text-primary">Forgot password?</Link></div><div className="relative"><IconLock size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" /><input value={password} onChange={(event) => setPassword(event.target.value)} type={showPassword ? "text" : "password"} required autoComplete={remember ? "current-password" : "off"} placeholder="Enter your password" className="h-12 w-full rounded-xl border border-border bg-surface pl-10 pr-11 text-sm text-foreground outline-none focus:border-primary/40" /><button type="button" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((value) => !value)} className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center text-muted">{showPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}</button></div></label>
               {provider === "turnstile" ? <AuthCaptcha key={captchaVersion} purpose="login" onTokenChange={setTurnstileToken} siteKey={turnstileSiteKey} /> : challenge ? <MathCaptcha {...challenge} answer={captchaAnswer} onAnswerChange={setCaptchaAnswer} onRefresh={() => void refreshCaptcha()} /> : <CaptchaLoading error={captchaError} />}
               <label className="flex cursor-pointer items-center gap-3 pt-1 text-xs text-muted"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />Keep me signed in on this device</label>
+              <p className="-mt-1 text-[11px] leading-5 text-muted/80">Signed up with Google? Continue with Google, or use <Link href="/forgot-password" className="text-primary hover:text-foreground">Forgot password</Link> to create an email password.</p>
               {error && <div role="alert" className="rounded-xl border border-red-400/15 bg-red-400/[0.06] px-3.5 py-3 text-xs text-red-200">{error}</div>}
               <button type="submit" disabled={isSubmitting || isCaptchaLoading || !provider || (provider === "turnstile" ? !turnstileToken : !challenge || !captchaAnswer)} className="mt-2 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 text-[11px] font-semibold uppercase tracking-[0.16em] text-primary-foreground disabled:opacity-60">{isSubmitting ? "Signing in…" : "Sign in"}{!isSubmitting && <IconArrowRight size={15} />}</button>
             </form>
@@ -98,7 +99,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-background text-xs text-muted">
+        <main className="flex min-h-dvh items-center justify-center bg-background text-xs text-muted">
           Loading sign in…
         </main>
       }

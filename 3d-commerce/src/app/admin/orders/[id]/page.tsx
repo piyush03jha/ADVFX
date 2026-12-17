@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { COURIER_OPTIONS, knownCourier, shipmentTrackingUrl } from "@/lib/shipment-tracking";
 import { IconArrowLeft, IconCheck, IconCreditCard, IconMapPin, IconPackage, IconRefresh, IconTruck } from "@tabler/icons-react";
 
 type Order = {
@@ -14,10 +15,11 @@ type Order = {
   subtotalMinor: number;
   shippingMinor: number;
   taxMinor: number;
+  roundingMinor?: number;
   discountMinor: number;
   totalMinor: number;
   user?: { id: string; name?: string | null; email?: string; phone?: string | null } | null;
-  items: Array<{ id: string; productName: string; variantName?: string | null; quantity: number; unitPriceMinor: number; totalPriceMinor: number }>;
+  items: Array<{ id: string; productName: string; variantName?: string | null; materialSnapshot?: string | null; sizeSnapshot?: string | null; taxRateBps?: number; taxMinor?: number; manufacturingCostSnapshot?: {currency?:string;rawMaterialCostMinor:number;wastageCostMinor:number;electricityCostMinor:number;machineCostMinor:number;labourCostMinor:number;paintingCostMinor:number;finishingCostMinor:number;machineSetupCostMinor:number;packagingCostMinor:number;overheadCostMinor:number;directCostMinor:number;preMarginCostMinor:number;priceBeforeOverheadMinor?:number;profitMarginBps:number;profitMarginMinor:number;sellingPriceMinor:number}|null; saleSnapshot?: {baseUnitPriceMinor:number;saleListUnitPriceMinor:number;saleUnitPriceMinor:number;priceIncreaseBps:number;discountBps:number;discountMinor:number}|null; quantity: number; unitPriceMinor: number; totalPriceMinor: number }>;
   shippingAddress: { fullName: string; phone: string; line1: string; line2?: string | null; city: string; state: string; postalCode: string; country: string } | null;
   payment?: { provider: string; status: string; providerPaymentId?: string | null } | null;
   shipment?: { status: string; carrier?: string | null; trackingNumber?: string | null; trackingUrl?: string | null } | null;
@@ -65,7 +67,7 @@ export default function AdminOrderDetailPage() {
       setOrder(next);
       setShipment({
         status: next.shipment?.status ?? "PENDING",
-        carrier: next.shipment?.carrier ?? "",
+        carrier: knownCourier(next.shipment?.carrier)?.name ?? next.shipment?.carrier ?? "",
         trackingNumber: next.shipment?.trackingNumber ?? "",
         trackingUrl: next.shipment?.trackingUrl ?? "",
       });
@@ -83,6 +85,8 @@ export default function AdminOrderDetailPage() {
 
   async function changeStatus(status: string) {
     if (!order) return;
+    const codCollected = status === "DELIVERED" && order.payment?.provider === "COD" && order.payment.status !== "CAPTURED";
+    if (codCollected && !window.confirm("Confirm the courier has collected the full COD payment before marking delivered.")) return;
     setSavingStatus(true);
     setError("");
     setMessage("");
@@ -90,7 +94,7 @@ export default function AdminOrderDetailPage() {
       const response = await fetch("/api/admin/orders/status", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: order.id, status }),
+        body: JSON.stringify({ id: order.id, status, codCollected }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error ?? "Unable to update order.");
@@ -105,6 +109,22 @@ export default function AdminOrderDetailPage() {
 
   async function saveShipment() {
     if (!order) return;
+    const carrier = shipment.carrier.trim();
+    const trackingNumber = shipment.trackingNumber.trim();
+    const requiresTracking = ["SHIPPED", "IN_TRANSIT"].includes(shipment.status) || Boolean(order.shipment?.trackingNumber);
+    if ((requiresTracking || trackingNumber) && (!carrier || !trackingNumber)) {
+      setError("Select the delivery partner and enter its tracking number.");
+      setMessage("");
+      return;
+    }
+    const trackingUrl = shipmentTrackingUrl(carrier, shipment.trackingUrl);
+    if ((trackingNumber || requiresTracking) && !trackingUrl) {
+      setError("Enter the delivery partner's official HTTPS tracking URL.");
+      setMessage("");
+      return;
+    }
+    const codCollected = shipment.status === "DELIVERED" && order.payment?.provider === "COD" && order.payment.status !== "CAPTURED";
+    if (codCollected && !window.confirm("Confirm the courier has collected the full COD payment before marking delivered.")) return;
     setSavingShipment(true);
     setError("");
     setMessage("");
@@ -114,14 +134,15 @@ export default function AdminOrderDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: shipment.status,
-          carrier: shipment.carrier.trim() || undefined,
-          trackingNumber: shipment.trackingNumber.trim() || undefined,
-          trackingUrl: shipment.trackingUrl.trim() || undefined,
+          codCollected,
+          carrier: carrier || undefined,
+          trackingNumber: trackingNumber || undefined,
+          trackingUrl: trackingUrl ?? undefined,
         }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error ?? "Unable to update shipment.");
-      setMessage("Shipment details saved.");
+      setMessage(trackingNumber ? "Shipment details saved and available to the customer." : "Shipment details saved.");
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to update shipment.");
@@ -130,7 +151,7 @@ export default function AdminOrderDetailPage() {
     }
   }
 
-  const nextStatuses = useMemo(() => order ? NEXT[order.status] ?? [] : [], [order]);
+  const nextStatuses = useMemo(() => order ? (NEXT[order.status] ?? []).filter((status) => order.payment?.provider !== "COD" || status !== "REFUNDED") : [], [order]);
 
   if (loading) return <main className="mx-auto max-w-7xl px-4 py-10 text-xs text-muted">Loading order…</main>;
 
@@ -141,7 +162,7 @@ export default function AdminOrderDetailPage() {
   if (!order) return null;
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+    <main className="mx-auto max-w-7xl px-4 py-10 sm:px-8 sm:py-12">
       <Link href="/admin/orders" className="inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.12em] text-muted hover:text-foreground"><IconArrowLeft size={14} /> Orders</Link>
 
       <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
@@ -165,48 +186,69 @@ export default function AdminOrderDetailPage() {
       {message && <div className="mt-5 rounded-xl border border-primary/15 bg-primary/[0.05] px-4 py-3 text-xs text-primary">{message}</div>}
       {error && <div className="mt-5 rounded-xl border border-red-400/15 bg-red-400/[0.04] px-4 py-3 text-xs text-red-300">{error}</div>}
 
-      <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-5">
-          <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
+      <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-6">
+          <section className="rounded-3xl border border-border bg-surface p-6 sm:p-7">
             <div className="flex items-center gap-3"><IconPackage size={18} className="text-primary" /><div><p className="text-[9px] uppercase tracking-[0.16em] text-primary">Production</p><h2 className="mt-1 text-base font-medium">Order contents</h2></div></div>
-            <div className="mt-5 divide-y divide-border">
+            <div className="mt-6 divide-y divide-border">
               {order.items.map((item) => (
                 <div key={item.id} className="flex items-center justify-between gap-4 py-4 first:pt-0 last:pb-0">
-                  <div><p className="text-sm font-medium text-foreground">{item.productName}</p><p className="mt-1 text-[10px] text-muted">{item.variantName ? `${item.variantName} · ` : ""}Qty {item.quantity}</p></div>
-                  <p className="text-xs font-medium">{money(item.totalPriceMinor, order.currency)}</p>
+                  <div className="min-w-0 flex-1"><p className="text-sm font-medium text-foreground">{item.productName}</p><p className="mt-1 text-[10px] text-muted">{item.materialSnapshot ? `Material: ${item.materialSnapshot} · ` : ""}{item.sizeSnapshot || item.variantName || "Standard"} · Qty {item.quantity}</p><p className="mt-1 text-[9px] text-muted">GST {(item.taxRateBps ?? 0)/100}% · included {money(item.taxMinor ?? 0, order.currency)}</p>
+                    {item.saleSnapshot&&<details className="mt-2 text-[9px] text-muted"><summary className="cursor-pointer select-none">Sale pricing snapshot</summary><div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3"><span>Base price: {money(item.saleSnapshot.baseUnitPriceMinor,order.currency)}</span><span>List price (+{(item.saleSnapshot.priceIncreaseBps/100).toFixed(2)}%): {money(item.saleSnapshot.saleListUnitPriceMinor,order.currency)}</span><span>Sale price (-{(item.saleSnapshot.discountBps/100).toFixed(2)}%): {money(item.saleSnapshot.saleUnitPriceMinor,order.currency)}</span><span>Sale savings per unit: {money(item.saleSnapshot.discountMinor,order.currency)}</span></div></details>}
+                    {item.manufacturingCostSnapshot&&<details className="mt-2 text-[9px] text-muted"><summary className="cursor-pointer select-none">Manufacturing cost snapshot</summary><div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">{[
+                      ["Raw material",item.manufacturingCostSnapshot.rawMaterialCostMinor],["Wastage",item.manufacturingCostSnapshot.wastageCostMinor],["Electricity",item.manufacturingCostSnapshot.electricityCostMinor],["Machine",item.manufacturingCostSnapshot.machineCostMinor],["Labour",item.manufacturingCostSnapshot.labourCostMinor],["Painting",item.manufacturingCostSnapshot.paintingCostMinor],["Finishing",item.manufacturingCostSnapshot.finishingCostMinor],["Machine setup",item.manufacturingCostSnapshot.machineSetupCostMinor],["Packaging",item.manufacturingCostSnapshot.packagingCostMinor],["Profit markup ("+(item.manufacturingCostSnapshot.profitMarginBps/100).toFixed(2)+"%)",item.manufacturingCostSnapshot.profitMarginMinor],["Overhead",item.manufacturingCostSnapshot.overheadCostMinor],
+                    ].map(([name,value])=><span key={String(name)}>{name}: {money(Number(value),item.manufacturingCostSnapshot?.currency??order.currency)}</span>)}</div><p className="mt-2 font-medium text-foreground">{item.manufacturingCostSnapshot.priceBeforeOverheadMinor!=null?"Cost before margin":"Cost incl. overhead"}: {money(item.manufacturingCostSnapshot.preMarginCostMinor,item.manufacturingCostSnapshot?.currency??order.currency)} · Calculated selling price: {money(item.manufacturingCostSnapshot.sellingPriceMinor,item.manufacturingCostSnapshot?.currency??order.currency)}</p></details>}
+                  </div>
+                  <p className="shrink-0 text-xs font-medium">{money(item.totalPriceMinor, order.currency)}</p>
                 </div>
               ))}
             </div>
           </section>
 
-          <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
+          <section className="rounded-3xl border border-border bg-surface p-6 sm:p-7">
             <div className="flex items-center gap-3"><IconTruck size={18} className="text-primary" /><div><p className="text-[9px] uppercase tracking-[0.16em] text-primary">Shipment</p><h2 className="mt-1 text-base font-medium">Fulfillment details</h2></div></div>
 
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <Field label="Carrier" value={shipment.carrier} onChange={(value) => setShipment((current) => ({ ...current, carrier: value }))} placeholder="Delhivery, Blue Dart…" />
-              <Field label="Tracking number" value={shipment.trackingNumber} onChange={(value) => setShipment((current) => ({ ...current, trackingNumber: value }))} placeholder="Tracking ID" />
-              <Field label="Tracking URL" value={shipment.trackingUrl} onChange={(value) => setShipment((current) => ({ ...current, trackingUrl: value }))} placeholder="https://…" wide />
+            <div className="mt-6 grid gap-5 sm:grid-cols-2">
+              <label className="block text-xs"><span className="text-[9px] uppercase tracking-[0.12em] text-muted">Delivery partner</span>
+                <input list="shipment-couriers" value={shipment.carrier} maxLength={100} onChange={(event) => {
+                  const carrier = event.target.value;
+                  setShipment((current) => ({ ...current, carrier, trackingUrl: knownCourier(carrier)?.url ?? "" }));
+                }} placeholder="Choose or type any courier" className="mt-2 h-11 w-full rounded-xl border border-border bg-background px-3 text-xs outline-none focus:border-primary/40" />
+                <datalist id="shipment-couriers">
+                  {COURIER_OPTIONS.map((courier) => <option key={courier.name} value={courier.name} />)}
+                </datalist>
+                <span className="mt-1 block text-[10px] text-muted">Select a suggestion or enter any delivery partner.</span>
+              </label>
+              <Field label="Tracking / consignment number" value={shipment.trackingNumber} onChange={(value) => setShipment((current) => ({ ...current, trackingNumber: value }))} placeholder={knownCourier(shipment.carrier) === COURIER_OPTIONS[0] ? "Speed Post consignment number" : "AWB / Tracking ID"} />
+              {knownCourier(shipment.carrier) ? (
+                <div className="sm:col-span-2 text-xs text-muted">
+                  Tracking link is selected automatically. <a href={knownCourier(shipment.carrier)?.url} target="_blank" rel="noopener noreferrer" className="font-medium text-primary">Open courier website</a>
+                </div>
+              ) : shipment.carrier ? (
+                <Field label="Tracking URL" value={shipment.trackingUrl} onChange={(value) => setShipment((current) => ({ ...current, trackingUrl: value }))} placeholder="https://courier-website/track" wide />
+              ) : null}
               <label className="block text-xs sm:col-span-2"><span className="text-[9px] uppercase tracking-[0.12em] text-muted">Shipment status</span><select value={shipment.status} onChange={(event) => setShipment((current) => ({ ...current, status: event.target.value }))} className="mt-2 h-11 w-full rounded-xl border border-border bg-background px-3 text-xs outline-none focus:border-primary/40">{SHIPMENT_STATUSES.map((status) => <option key={status} value={status}>{label(status)}</option>)}</select></label>
             </div>
 
+            <p className="mt-4 text-xs leading-5 text-muted">After dispatch, select Shipped and save the delivery partner and tracking ID. Customers can copy the ID and track on the courier website. Mark Delivered manually after confirmation.</p>
             <button onClick={() => void saveShipment()} disabled={savingShipment} className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-white disabled:opacity-50"><IconCheck size={14} />{savingShipment ? "Saving…" : "Save shipment"}</button>
           </section>
         </div>
 
-        <aside className="space-y-5">
-          <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
+        <aside className="space-y-6">
+          <section className="rounded-3xl border border-border bg-surface p-6 sm:p-7">
             <div className="flex items-center gap-3"><IconCreditCard size={18} className="text-primary" /><div><p className="text-[9px] uppercase tracking-[0.16em] text-primary">Payment</p><h2 className="mt-1 text-base font-medium">Payment status</h2></div></div>
-            <div className="mt-5 space-y-3 text-xs"><Row label="Provider" value={order.payment?.provider ?? "—"} /><Row label="Status" value={order.payment?.status ?? "—"} /><Row label="Total" value={money(order.totalMinor, order.currency)} /></div>
+            <div className="mt-5 space-y-3 text-xs"><Row label="Provider" value={order.payment?.provider === "COD" ? "Cash on delivery" : order.payment?.provider ?? "—"} /><Row label="Status" value={order.payment?.provider === "COD" && order.payment.status === "PENDING" ? "Due on delivery" : order.payment?.provider === "COD" && order.payment.status === "CAPTURED" ? "Collected" : order.payment?.status ?? "—"} /><Row label="Total" value={money(order.totalMinor, order.currency)} /></div>
           </section>
 
-          <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
+          <section className="rounded-3xl border border-border bg-surface p-6 sm:p-7">
             <div className="flex items-center gap-3"><IconMapPin size={18} className="text-primary" /><div><p className="text-[9px] uppercase tracking-[0.16em] text-primary">Customer</p><h2 className="mt-1 text-base font-medium">Delivery address</h2></div></div>
             {order.shippingAddress ? <div className="mt-4 space-y-1 text-xs leading-5 text-muted"><p className="font-medium text-foreground">{order.shippingAddress.fullName}</p><p>{order.shippingAddress.line1}</p>{order.shippingAddress.line2 && <p>{order.shippingAddress.line2}</p>}<p>{order.shippingAddress.city}, {order.shippingAddress.state} {order.shippingAddress.postalCode}</p><p>{order.shippingAddress.country}</p><p>{order.shippingAddress.phone}</p></div> : <p className="mt-4 text-xs text-muted">No delivery address.</p>}
           </section>
 
-          <section className="rounded-3xl border border-border bg-surface p-5 sm:p-6">
+          <section className="rounded-3xl border border-border bg-surface p-6 sm:p-7">
             <p className="text-[9px] uppercase tracking-[0.16em] text-primary">Totals</p>
-            <div className="mt-4 space-y-2"><Row label="Subtotal" value={money(order.subtotalMinor, order.currency)} /><Row label="Shipping" value={money(order.shippingMinor, order.currency)} /><Row label="Tax" value={money(order.taxMinor, order.currency)} /><Row label="Discount" value={money(order.discountMinor, order.currency)} /><div className="border-t border-border pt-3"><Row label="Grand total" value={money(order.totalMinor, order.currency)} strong /></div></div>
+            <div className="mt-5 space-y-3"><Row label="Subtotal (excl. GST)" value={money(order.subtotalMinor, order.currency)} /><Row label="Shipping" value={money(order.shippingMinor, order.currency)} /><Row label="GST" value={money(order.taxMinor, order.currency)} /><Row label="Discount" value={money(order.discountMinor, order.currency)} />{order.roundingMinor ? <Row label="Final rounding" value={money(order.roundingMinor, order.currency)} /> : null}<div className="border-t border-border pt-3"><Row label="Grand total" value={money(order.totalMinor, order.currency)} strong /></div></div>
           </section>
         </aside>
       </div>

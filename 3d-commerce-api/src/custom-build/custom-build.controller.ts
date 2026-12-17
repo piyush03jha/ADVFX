@@ -16,6 +16,7 @@ import { CustomerAuthGuard } from '../auth/guards/customer-auth.guard';
 import { CreateCustomRequestDto } from './dto/create-custom-request.dto';
 import { CustomPricingDto } from './dto/custom-pricing.dto';
 import { CreateCustomCheckoutDto } from './dto/create-custom-checkout.dto';
+import { ConfirmCustomPaymentDto } from './dto/confirm-custom-payment.dto';
 import { UpdateCustomRequestStatusDto } from './dto/update-custom-request-status.dto';
 import { CustomBuildService } from './custom-build.service';
 
@@ -30,6 +31,12 @@ export class CustomBuildController {
   @Post("quote")
   quote(@Body() dto: CustomPricingDto) {
     return this.customBuildService.quote(dto);
+  }
+
+  @UseGuards(CustomerAuthGuard)
+  @Post(":id/checkout-quote")
+  checkoutQuote(@Req() req: any, @Param("id") id: string, @Body() dto: CreateCustomCheckoutDto) {
+    return this.customBuildService.checkoutQuote(req.user.id, id, dto.shippingAddressId);
   }
 
   @UseGuards(CustomerAuthGuard)
@@ -84,6 +91,15 @@ export class CustomBuildController {
     @Body() dto: UpdateCustomRequestStatusDto,
   ) {
     return this.customBuildService.updateStatus(id, dto.status);
+  }
+
+  @UseGuards(AuthGuard, AdminGuard)
+  @Patch('admin/:id/payment')
+  confirmPayment(
+    @Param('id') id: string,
+    @Body() dto: ConfirmCustomPaymentDto,
+  ) {
+    return this.customBuildService.confirmManualPayment(id, dto);
   }
 
 }

@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { AUTH_COOKIE_NAME } from "@/lib/auth";
-import { getBackendApiUrl } from "@/lib/backend-api";
+import { getBackendApiUrl, backendFetch } from "@/lib/backend-api";
 
 function isSafeRequestOrigin(request: Request) {
   const origin = request.headers.get("origin");
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const response = await fetch(getBackendApiUrl("auth/change-password"), {
+    const response = await backendFetch(getBackendApiUrl("auth/change-password"), {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -55,12 +55,13 @@ export async function POST(request: Request) {
     const data = (await response.json().catch(() => null)) as {
       message?: string | string[];
       error?: string;
+      code?: string;
     } | null;
     const message = Array.isArray(data?.message) ? data.message[0] : data?.message;
 
     if (!response.ok) {
       return NextResponse.json(
-        { error: data?.error ?? message ?? "Unable to update password." },
+        { error: data?.error ?? message ?? "Unable to update password.", code: data?.code },
         { status: response.status },
       );
     }

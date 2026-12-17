@@ -26,6 +26,11 @@ export interface WishlistProduct {
   badge?: string;
   discount?: string;
   model?: string;
+  /** The customer's selected cart configuration; wishlist API stores products only. */
+  variantId?: string | null;
+  variantName?: string | null;
+  variantSize?: string | null;
+  size?: string;
 }
 
 interface WishlistContextValue {
@@ -43,6 +48,90 @@ interface WishlistContextValue {
 }
 
 const STORAGE_KEY = "forma-wishlist";
+const SELECTION_STORAGE_KEY = "forma-wishlist-selections";
+
+type WishlistSelection = Pick<WishlistProduct, "variantId" | "variantName" | "variantSize" | "size" | "price" | "oldPrice">;
+
+function readWishlistSelections(): Record<string, WishlistSelection> {
+  try {
+    const raw = window.localStorage.getItem(SELECTION_STORAGE_KEY);
+    if (!raw) return {};
+    const value: unknown = JSON.parse(raw);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, WishlistSelection>
+      : {};
+  } catch {
+    window.localStorage.removeItem(SELECTION_STORAGE_KEY);
+    return {};
+  }
+}
+
+function writeWishlistSelection(product: WishlistProduct) {
+  try {
+    const selections = readWishlistSelections();
+    selections[product.id] = {
+      variantId: product.variantId ?? null,
+      variantName: product.variantName ?? null,
+      variantSize: product.variantSize ?? null,
+      size: product.size ?? "Standard",
+      price: product.price,
+      oldPrice: product.oldPrice,
+    };
+    window.localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(selections));
+  } catch {
+    // Selection metadata is best-effort when browser storage is unavailable.
+  }
+}
+
+function removeWishlistSelection(productId: string) {
+  try {
+    const selections = readWishlistSelections();
+    delete selections[productId];
+    if (Object.keys(selections).length) {
+      window.localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(selections));
+    } else {
+      window.localStorage.removeItem(SELECTION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore local storage failures.
+  }
+}
+
+function clearWishlistSelections() {
+  try {
+    window.localStorage.removeItem(SELECTION_STORAGE_KEY);
+  } catch {
+    // Ignore local storage failures.
+  }
+}
+
+function mergeWishlistSelection(product: WishlistProduct): WishlistProduct {
+  const selection = readWishlistSelections()[product.id];
+  if (!selection) return product;
+
+  // Older wishlist entries can contain a stale zero price. Never let that
+  // local snapshot overwrite the current catalog price returned by the API.
+  const selectedPrice =
+    typeof selection.price === "number" &&
+    Number.isFinite(selection.price) &&
+    selection.price > 0
+      ? selection.price
+      : product.price;
+
+  const selectedOldPrice =
+    typeof selection.oldPrice === "number" &&
+    Number.isFinite(selection.oldPrice) &&
+    selection.oldPrice > 0
+      ? selection.oldPrice
+      : product.oldPrice;
+
+  return {
+    ...product,
+    ...selection,
+    price: selectedPrice,
+    oldPrice: selectedOldPrice,
+  };
+}
 
 const WishlistContext = createContext<WishlistContextValue | null>(null);
 
@@ -126,6 +215,7 @@ type BackendWishlistProduct = {
     isPrimary: boolean;
   }>;
   badge?: string | null;
+  hasSizes?: boolean;
   variants?: Array<{
     id: string;
     name: string;
@@ -150,8 +240,8 @@ type BackendWishlistResponse = {
 };
 
 function mapBackendProduct(product: BackendWishlistProduct): WishlistProduct {
-  const variantPrices = (product.variants ?? [])
-    .filter((variant) => variant.isActive && variant.price?.isActive)
+  const variantPrices = (product.hasSizes === false ? [] : product.variants ?? [])
+    .filter((variant) => variant.isActive && variant.price?.isActive && variant.price.amountMinor > 0)
     .map((variant) => ({
       amountMinor: variant.price!.amountMinor,
       compareAtMinor: variant.price!.compareAtMinor ?? undefined,
@@ -224,6 +314,10 @@ function toWishlistProduct(
     badge: product.badge,
     discount: product.discount,
     model: product.model,
+    variantId: "variantId" in product ? product.variantId ?? null : null,
+    variantName: "variantName" in product ? product.variantName ?? null : null,
+    variantSize: "variantSize" in product ? product.variantSize ?? null : null,
+    size: "size" in product ? product.size ?? "Standard" : "Standard",
   };
 }
 
@@ -247,7 +341,7 @@ async function readBackendWishlist(): Promise<WishlistProduct[]> {
   }
 
   const wishlist = data as BackendWishlistResponse;
-  return wishlist.items.map((item) => mapBackendProduct(item.product));
+  return wishlist.items.map((item) => mergeWishlistSelection(mapBackendProduct(item.product)));
 }
 
 async function addBackendWishlistItem(productId: string) {
@@ -272,7 +366,7 @@ async function addBackendWishlistItem(productId: string) {
   }
 
   return (data as BackendWishlistResponse).items.map((item) =>
-    mapBackendProduct(item.product),
+    mergeWishlistSelection(mapBackendProduct(item.product)),
   );
 }
 
@@ -299,7 +393,7 @@ async function removeBackendWishlistItem(productId: string) {
   }
 
   return (data as BackendWishlistResponse).items.map((item) =>
-    mapBackendProduct(item.product),
+    mergeWishlistSelection(mapBackendProduct(item.product)),
   );
 }
 
@@ -323,7 +417,7 @@ async function clearBackendWishlist() {
   }
 
   return (data as BackendWishlistResponse).items.map((item) =>
-    mapBackendProduct(item.product),
+    mergeWishlistSelection(mapBackendProduct(item.product)),
   );
 }
 
@@ -361,6 +455,7 @@ export function WishlistProvider({
       const failedProducts: WishlistProduct[] = [];
       for (const product of guestItems) {
         try {
+          writeWishlistSelection(product);
           await addBackendWishlistItem(product.id);
         } catch {
           skipped += 1;
@@ -413,12 +508,12 @@ export function WishlistProvider({
       if (!isAuthenticated) {
         const current = readGuestWishlist();
 
-        if (!current.some((item) => item.id === normalized.id)) {
-          const next = [...current, normalized];
-          writeGuestWishlist(next);
-          setItems(next);
-        }
-
+        const next = current.some((item) => item.id === normalized.id)
+          ? current.map((item) => item.id === normalized.id ? normalized : item)
+          : [...current, normalized];
+        writeWishlistSelection(normalized);
+        writeGuestWishlist(next);
+        setItems(next);
         return true;
       }
 
@@ -430,7 +525,18 @@ export function WishlistProvider({
 
       try {
         const next = await addBackendWishlistItem(normalized.id);
-        setItems(next);
+        const backendProduct = next.find((item) => item.id === normalized.id);
+        const resolvedProduct = backendProduct
+          ? {
+              ...normalized,
+              price: normalized.price > 0 ? normalized.price : backendProduct.price,
+              oldPrice: normalized.oldPrice ?? backendProduct.oldPrice,
+            }
+          : normalized;
+        writeWishlistSelection(resolvedProduct);
+        setItems(next.map((item) =>
+          item.id === normalized.id ? resolvedProduct : mergeWishlistSelection(item),
+        ));
       } catch (cause) {
         setItems(previous);
         setError(
@@ -456,6 +562,7 @@ export function WishlistProvider({
         const next = readGuestWishlist().filter(
           (item) => item.id !== productId,
         );
+        removeWishlistSelection(productId);
         writeGuestWishlist(next);
         setItems(next);
         return true;
@@ -467,6 +574,7 @@ export function WishlistProvider({
 
       try {
         const next = await removeBackendWishlistItem(productId);
+        removeWishlistSelection(productId);
         setItems(next);
       } catch (cause) {
         setItems(previous);
@@ -501,6 +609,7 @@ export function WishlistProvider({
 
     if (!isAuthenticated) {
       clearGuestWishlist();
+      clearWishlistSelections();
       setItems([]);
       return;
     }
@@ -511,6 +620,7 @@ export function WishlistProvider({
 
     try {
       await clearBackendWishlist();
+      clearWishlistSelections();
       setItems([]);
     } catch (cause) {
       setItems(previous);

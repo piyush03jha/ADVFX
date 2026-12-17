@@ -1,7 +1,9 @@
 import type { MetadataRoute } from "next";
 import { getBackendApiUrl } from "@/lib/backend-api";
 import { fetchShopCategories } from "@/lib/category-api";
+import { getVisibleShopCategories } from "@/lib/category-hierarchy.mjs";
 import { absoluteUrl } from "@/lib/site";
+import { guides } from "@/lib/guides";
 
 type SitemapProduct = {
   slug?: string | null;
@@ -25,7 +27,10 @@ function parseProducts(payload: unknown): SitemapProduct[] {
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
-    { url: absoluteUrl("/"), lastModified: new Date("2026-10-23T00:00:00Z"), changeFrequency: "weekly", priority: 1 },
+    { url: absoluteUrl("/"), changeFrequency: "weekly", priority: 1 },
+    { url: absoluteUrl("/3d-printing-services"), changeFrequency: "monthly", priority: 0.8 },
+    { url: absoluteUrl("/blog"), changeFrequency: "weekly", priority: 0.7 },
+    ...guides.map((guide) => ({ url: absoluteUrl(`/blog/${guide.slug}`), changeFrequency: "monthly" as const, priority: 0.6 })),
     { url: absoluteUrl("/shop"), changeFrequency: "daily", priority: 0.9 },
     { url: absoluteUrl("/custom"), changeFrequency: "monthly", priority: 0.8 },
     { url: absoluteUrl("/contact"), changeFrequency: "monthly", priority: 0.5 },
@@ -39,7 +44,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ];
 
   try {
-    const categories = await fetchShopCategories();
+    const categories = getVisibleShopCategories(await fetchShopCategories());
     for (const category of categories) {
       if (category.isActive === false || !category.slug) continue;
       entries.push({
@@ -55,8 +60,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     // The API may return either a flat array or a paginated response depending
     // on deployment version; accept both without emitting non-product entries.
-    const response = await fetch(getBackendApiUrl("products"), {
-      next: { revalidate: 3600 },
+    const response = await fetch(getBackendApiUrl("products?view=home"), {
+      cache: "no-store",
       headers: { Accept: "application/json" },
     });
     if (response.ok) {

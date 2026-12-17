@@ -14,6 +14,7 @@ import type { StorefrontProduct } from "@/lib/catalog-api";
 import { resolveMediaUrl } from "@/lib/media-url";
 import { useTheme } from "@/context/ThemeContext";
 import { IconButton } from "@/components/ui/IconButton";
+import { prefetchProductPhotos } from "@/lib/image-prefetch";
 
 const Product3DStage = dynamic(() => import("./Product3DStage"), {
   ssr: false,
@@ -42,24 +43,22 @@ export function ProductGallery({ product }: ProductGalleryProps) {
   const isDark = theme === "dark";
 
   const [activeIndex, setActiveIndex] = useState(0);
+  const [highDetail, setHighDetail] = useState(false);
+  const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const fallbackImage = "/placeholder-product.webp";
 
   useEffect(() => {
     setActiveIndex(0);
+    setHighDetail(false);
+    setFailedImages(new Set());
   }, [product.id]);
 
-  // Warm the 3D viewer code in the background so switching to the 3D tab is instant.
-  const hasModel = Boolean(product.model.trim());
+  // Let the primary image and product details paint before warming other photos.
+  // The dynamic viewer itself loads when selected; existing card-click prefetch remains intact.
   useEffect(() => {
-    if (!hasModel) return;
-    const preload = () => void import("./Product3DStage");
-    if (typeof window.requestIdleCallback === "function") {
-      const handle = window.requestIdleCallback(preload, { timeout: 4000 });
-      return () => window.cancelIdleCallback?.(handle);
-    }
-    const timer = window.setTimeout(preload, 1500);
+    const timer = window.setTimeout(() => prefetchProductPhotos(product), 1500);
     return () => window.clearTimeout(timer);
-  }, [hasModel]);
+  }, [product]);
 
   const imageItems: MediaItem[] = (product.images?.length ? product.images : [product.image])
     .map((src, index) => ({
@@ -152,21 +151,33 @@ export function ProductGallery({ product }: ProductGalleryProps) {
         {active.type === "image" && (
           <div className="absolute inset-0">
             <Image
-              src={active.src}
+              src={failedImages.has(active.src) ? fallbackImage : active.src}
               alt={product.name + " — " + active.label}
               fill
               priority={activeIndex === 0}
               sizes="(max-width: 640px) 100vw, (max-width: 1024px) 100vw, 60vw"
-              className="object-contain p-5 sm:p-10 lg:p-16"
-              unoptimized={active.src.startsWith("/api/assets/")}
-              onError={() => undefined}
+              className="object-cover"
+              unoptimized={active.src.startsWith("/api/assets/") || !active.src.startsWith("/")}
+              onError={() => {
+                setFailedImages((previous) => new Set(previous).add(active.src));
+                if (active.src !== fallbackImage && activeIndex < media.length - 1) {
+                  setActiveIndex(activeIndex + 1);
+                }
+              }}
             />
           </div>
         )}
 
         {active.type === "model" && (
           <>
-            <Product3DStage model={product.model} theme={theme} />
+            <Product3DStage key={product.id} model={highDetail && product.highDetailModel ? product.highDetailModel : product.model} theme={theme} />
+            {product.highDetailModel && (
+              <button type="button" onClick={() => setHighDetail((value) => !value)}
+                aria-pressed={highDetail}
+                className={"absolute bottom-12 left-3 z-30 rounded-full border px-3 py-2 text-xs font-medium backdrop-blur-xl sm:bottom-4 sm:left-4 " + controlClass}>
+                {highDetail ? "Back to lightweight preview" : "Load HD model"}
+              </button>
+            )}
           </>
         )}
 
@@ -200,13 +211,15 @@ export function ProductGallery({ product }: ProductGalleryProps) {
             >
               {item.type === "image" ? (
                 <Image
-                  src={item.src}
+                  src={failedImages.has(item.src) ? fallbackImage : item.src}
                   alt=""
                   fill
                   sizes="(max-width: 640px) 50vw, 15vw"
                   className="object-cover opacity-80 transition duration-300 group-hover:scale-105 group-hover:opacity-100"
-                  unoptimized={item.src.startsWith("/api/assets/")}
-                  onError={() => undefined}
+                  unoptimized={item.src.startsWith("/api/assets/") || !item.src.startsWith("/")}
+                  onError={() => {
+                    setFailedImages((previous) => new Set(previous).add(item.src));
+                  }}
                 />
               ) : (
                 <div

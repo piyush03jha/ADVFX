@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveMediaUrl } from "@/lib/media-url";
+import { filterCategoriesByHierarchy, getMainCategories, getSubcategories } from "@/lib/category-hierarchy.mjs";
 import {
   IconEdit,
   IconPhoto,
@@ -20,7 +21,9 @@ type Category = {
   description?: string | null;
   imageUrl?: string | null;
   sortOrder: number;
+  gstRateBps?: number | null;
   isActive: boolean;
+  ordersEnabled: boolean;
   parentId?: string | null;
   parent?: { id: string; name: string; slug: string } | null;
   children?: Category[];
@@ -32,12 +35,17 @@ const empty = {
   slug: "",
   description: "",
   sortOrder: "0",
+  gstRate: "",
   parentId: "",
   isActive: true,
+  ordersEnabled: true,
 };
 
 export default function AdminCategories() {
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categorySearch, setCategorySearch] = useState("");
+  const [mainCategoryFilter, setMainCategoryFilter] = useState("all");
+  const [subcategoryFilter, setSubcategoryFilter] = useState("all");
   const [form, setForm] = useState(empty);
   const [editing, setEditing] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,8 +87,10 @@ export default function AdminCategories() {
       slug: c.slug,
       description: c.description || "",
       sortOrder: String(c.sortOrder ?? 0),
+      gstRate: c.gstRateBps != null ? String(c.gstRateBps / 100) : "",
       parentId: c.parentId ?? "",
       isActive: c.isActive,
+      ordersEnabled: c.ordersEnabled !== false,
     });
   }
 
@@ -100,8 +110,10 @@ export default function AdminCategories() {
         slug: form.slug.trim(),
         description: form.description.trim() || undefined,
         sortOrder: Number(form.sortOrder) || 0,
+        gstRateBps: form.gstRate.trim() === "" ? null : Math.round(Number(form.gstRate) * 100),
         parentId: form.parentId || null,
         isActive: form.isActive,
+        ordersEnabled: form.ordersEnabled,
       };
 
       const r = await fetch(
@@ -138,7 +150,15 @@ export default function AdminCategories() {
   }
 
 
-  const parentCategories = useMemo(() => categories.filter((c) => !c.parentId), [categories]);
+  const parentCategories = useMemo(() => getMainCategories(categories), [categories]);
+  const filteredSubcategories = useMemo(
+    () => getSubcategories(categories, mainCategoryFilter),
+    [categories, mainCategoryFilter],
+  );
+  const visibleCategories = useMemo(
+    () => filterCategoriesByHierarchy(categories, mainCategoryFilter, subcategoryFilter, categorySearch),
+    [categories, categorySearch, mainCategoryFilter, subcategoryFilter],
+  );
 
   function normalizeHeader(value: string) {
     return value.replace(/^\uFEFF/, "").trim().toLowerCase().replace(/[\s-]+/g, "_");
@@ -431,6 +451,32 @@ export default function AdminCategories() {
     }
   }
 
+  async function deletePermanently(c: Category) {
+    const products = c._count?.products ?? 0;
+    const text =
+      'Permanently delete "' + c.name + '"? This cannot be undone.' +
+      (products ? "\n\n" + products + " product(s) in it will NOT be deleted; they will become uncategorized." : "");
+    if (!window.confirm(text)) return;
+
+    setSaving(true);
+
+    try {
+      const r = await fetch("/api/categories/" + c.id + "?permanent=true", { method: "DELETE" });
+      const d = await r.json().catch(() => null);
+
+      if (!r.ok) {
+        throw new Error(d?.message || d?.error || "Unable to delete category");
+      }
+
+      setMessage("Category deleted." + (d?.uncategorizedProducts ? " " + d.uncategorizedProducts + " product(s) are now uncategorized." : ""));
+      await load();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Unable to delete category");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function remove(id: string, name: string) {
     if (!window.confirm('Deactivate "' + name + '"? Products using it will remain.')) {
       return;
@@ -543,6 +589,16 @@ export default function AdminCategories() {
           <input
             type="number"
             min="0"
+            max="100"
+            step="0.01"
+            value={form.gstRate}
+            onChange={(e) => setForm({ ...form, gstRate: e.target.value })}
+            placeholder="GST rate % (blank = none)"
+            className="h-10 rounded-xl border border-border bg-background px-3 text-xs"
+          />
+          <input
+            type="number"
+            min="0"
             value={form.sortOrder}
             onChange={(e) => setForm({ ...form, sortOrder: e.target.value })}
             placeholder="Sort order"
@@ -611,16 +667,20 @@ export default function AdminCategories() {
           )}
         </div>
 
-        <label className="mt-3 flex items-center gap-2 text-xs text-muted">
-          <input
-            type="checkbox"
-            checked={form.isActive}
-            onChange={(e) =>
-              setForm({ ...form, isActive: e.target.checked })
-            }
-          />
-          Active category
-        </label>
+        <div className="mt-3 flex flex-wrap gap-3">
+          <label className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs text-muted">
+            <input type="checkbox" checked={form.ordersEnabled} onChange={(e)=>setForm({...form,ordersEnabled:e.target.checked})}/>
+            Accept orders in this category (untick = every product here, and in its subcategories, shows Not accepting orders)
+          </label>
+          <label className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={form.isActive}
+              onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
+            />
+            Active category
+          </label>
+        </div>
 
         <button
           disabled={saving}
@@ -633,12 +693,32 @@ export default function AdminCategories() {
       </form>
 
       <div className="mt-6 space-y-3">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <select aria-label="Filter by main category" value={mainCategoryFilter} onChange={(event) => { setMainCategoryFilter(event.target.value); setSubcategoryFilter("all"); }} className="h-10 min-w-0 rounded-xl border border-border bg-surface px-3 text-xs">
+            <option value="all">All main categories</option>
+            {parentCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+          <select aria-label="Filter by subcategory" value={subcategoryFilter} disabled={mainCategoryFilter === "all" || filteredSubcategories.length === 0} onChange={(event) => setSubcategoryFilter(event.target.value)} className="h-10 min-w-0 rounded-xl border border-border bg-surface px-3 text-xs disabled:cursor-not-allowed disabled:opacity-50">
+            <option value="all">{mainCategoryFilter === "all" ? "Choose main category first" : filteredSubcategories.length === 0 ? "No subcategories" : "All subcategories"}</option>
+            {filteredSubcategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+        </div>
+        <label className="flex items-center gap-2 rounded-xl border border-border bg-surface px-3">
+          <IconPhoto size={15} className="text-muted" />
+          <input
+            aria-label="Filter categories"
+            value={categorySearch}
+            onChange={(event) => setCategorySearch(event.target.value)}
+            placeholder="Filter categories by name, slug or parent…"
+            className="h-10 min-w-0 flex-1 bg-transparent text-xs outline-none"
+          />
+        </label>
         {loading ? (
           [1, 2, 3].map((i) => (
             <div key={i} className="h-32 animate-pulse rounded-2xl bg-surface" />
           ))
         ) : (
-          categories.map((c) => (
+          visibleCategories.map((c) => (
             <article
               key={c.id}
               className="flex flex-wrap items-center justify-between gap-5 rounded-2xl border border-border bg-surface p-4"
@@ -668,7 +748,7 @@ export default function AdminCategories() {
                           : "rounded-full bg-muted/10 px-2 py-1 text-[9px] text-muted"
                       }
                     >
-                      {c.isActive ? "ACTIVE" : "INACTIVE"}
+                      {c.isActive ? "ACTIVE" : "INACTIVE"} · {c.ordersEnabled === false ? "ORDERS PAUSED" : "ACCEPTING ORDERS"}
                     </span>
                   </div>
                   <p className="mt-1 text-[10px] text-muted">
@@ -725,12 +805,21 @@ export default function AdminCategories() {
                   <button
                     onClick={() => void remove(c.id, c.name)}
                     disabled={saving || uploadingId === c.id}
-                    className="rounded-lg border border-red-400/20 p-2 text-red-300"
-                    title="Deactivate category"
+                    className="rounded-lg border border-border p-2 text-muted"
+                    title="Deactivate category (hide it, keep products)"
                   >
-                    <IconTrash size={15} />
+                    <IconX size={15} />
                   </button>
                 )}
+
+                <button
+                  onClick={() => void deletePermanently(c)}
+                  disabled={saving || uploadingId === c.id}
+                  className="rounded-lg border border-red-400/20 p-2 text-red-300"
+                  title="Delete category permanently"
+                >
+                  <IconTrash size={15} />
+                </button>
               </div>
             </article>
           ))

@@ -2,7 +2,7 @@ name: API CI
 
 on:
   push:
-    branches: [new/changes, main]
+    branches: [new/changes, main, feature/dynamic-product-pricing, fix/voxel3d-bug-report]
     paths: ["3d-commerce-api/**", ".github/workflows/api-ci.yml"]
   pull_request:
     paths: ["3d-commerce-api/**", ".github/workflows/api-ci.yml"]
@@ -35,6 +35,7 @@ jobs:
       AUTH_EXPOSE_DEV_TOKENS: "false"
       CORS_ORIGINS: http://localhost:3000
       FRONTEND_URL: http://localhost:3000
+      RUN_POSTGRES_INTEGRATION_TESTS: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
