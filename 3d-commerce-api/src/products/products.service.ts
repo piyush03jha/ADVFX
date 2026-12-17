@@ -5,6 +5,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1169,12 +1170,38 @@ export class ProductsService {
     };
   }
 
-  async update(id: string, dto: UpdateProductDto) {
-    await this.ensureProductExists(id);
+  async update(id: string, dto: UpdateProductDto, minimal = false) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.saveProduct(id, dto, minimal);
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError)) throw error;
+        // Only replay conflicts that PostgreSQL has already rolled back.
+        if (error.code === 'P2034' && attempt < 2) continue;
+        if (error.code === 'P2003' && dto.categoryId) {
+          throw new BadRequestException('Invalid category. Refresh the catalog and choose an existing category.');
+        }
+        if (error.code === 'P2025') throw new NotFoundException('Product no longer exists. Refresh the catalog.');
+        if (error.code === 'P2002' && dto.slug) throw new ConflictException('A product with this slug already exists.');
+        if (['P2024', 'P2028', 'P2034'].includes(error.code)) {
+          throw new ServiceUnavailableException('The database was busy. Unable to finish the save. Please retry.');
+        }
+        throw error;
+      }
+    }
+  }
 
-    if (dto.slug) await this.ensureSlugAvailable(dto.slug, id);
+  private async saveProduct(id: string, dto: UpdateProductDto, minimal: boolean) {
+    const productData = { ...dto };
+    if (dto.material !== undefined) productData.material = dto.material?.trim() ?? '';
+    const touchesPricingInputs = dto.status !== undefined || dto.material !== undefined ||
+      dto.hasSizes !== undefined || dto.fixedWeightGrams !== undefined;
 
-    const productData = dto;
+    // The catalog reloads after saving. A details-only edit needs just one
+    // statement, even for products with many media files and variants.
+    if (minimal && !touchesPricingInputs) {
+      return this.prisma.product.update({ where: { id }, data: productData, select: { id: true } });
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const current = await tx.product.findUniqueOrThrow({
@@ -1187,12 +1214,10 @@ export class ProductsService {
       // changed, so unrelated edits (hero toggle, badges, pausing orders) are
       // never blocked.
       const nextWeight = dto.fixedWeightGrams ?? current.fixedWeightGrams;
-      const touchesPricingInputs =
-        dto.status !== undefined || dto.material !== undefined || dto.hasSizes !== undefined || dto.fixedWeightGrams !== undefined;
       if (
         touchesPricingInputs &&
         (dto.status ?? current.status) === 'ACTIVE' &&
-        !(dto.material ?? current.material)?.trim()
+        !(dto.material !== undefined ? productData.material : current.material)?.trim()
       ) {
         throw new BadRequestException('An active product must have a material for manufacturing price calculation.');
       }
@@ -1201,7 +1226,7 @@ export class ProductsService {
       }
       await tx.product.update({ where: { id }, data: productData });
 
-      const nextMaterial = dto.material?.trim();
+      const nextMaterial = productData.material;
       if (dto.material !== undefined && !nextMaterial) {
         await tx.productVariantPrice.updateMany({
           where: { variant: { is: { productId: id } } },
@@ -1229,6 +1254,7 @@ export class ProductsService {
         await this.recalculateSizePrices(tx, id, effectiveMaterial);
       }
 
+      if (minimal) return { id };
       return tx.product.findUniqueOrThrow({
         where: { id },
         include: this.productInclude(),

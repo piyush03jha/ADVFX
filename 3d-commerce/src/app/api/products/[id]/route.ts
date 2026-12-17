@@ -11,14 +11,27 @@ async function proxy(request: Request, params: Promise<{ id: string }>, method: 
   try {
     const response = await backendFetch(getBackendApiUrl("products/" + encodeURIComponent(id)), {
       method,
-      headers: { Authorization: "Bearer " + token, ...(method === "PATCH" ? { "Content-Type": "application/json" } : {}) },
+      headers: { Authorization: "Bearer " + token, ...(method === "PATCH" ? { "Content-Type": "application/json", Prefer: "return=minimal" } : {}) },
       body: method === "PATCH" ? await request.text() : undefined,
       cache: "no-store",
     });
     const data = await response.json().catch(() => null);
 
     if (response.ok) {
-      revalidateProductCatalog(id);
+      try {
+        revalidateProductCatalog(id);
+      } catch (error) {
+        // The database write already committed. Do not tell the admin to repeat it.
+        console.error("Catalog revalidation failed after product save", id, error);
+      }
+    } else if (method === "PATCH" && response.status >= 500) {
+      const requestId = response.headers.get("x-request-id");
+      const message = response.status === 500
+        ? "Unable to confirm the product save. Check the catalog before retrying."
+        : data?.message || "Unable to reach the catalog service. Please retry.";
+      return NextResponse.json({
+        message: requestId ? message + " Request ID " + requestId : message,
+      }, { status: response.status });
     }
 
     return NextResponse.json(data ?? { error: "Product operation failed." }, { status: response.status });
