@@ -7,6 +7,7 @@ import { IconArrowUpRight } from "@tabler/icons-react";
 import { Button } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
 import { ProductCard } from "@/components/home/ProductCard";
+import { fetchHomeFallback } from "@/lib/home-catalog";
 import { mapCatalogProducts, type CatalogProduct } from "@/lib/catalog-api";
 import Link from "next/link";
 
@@ -19,11 +20,7 @@ export function BestSellers({ initialProducts = [], catalogFact, catalogLoaded =
   useEffect(() => {
     if (catalogLoaded || initialProducts.length > 0) return;
     let cancelled = false;
-    fetch("/api/products", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("catalog");
-        return (await response.json()) as CatalogProduct[];
-      })
+    fetchHomeFallback()
       .then((data) => {
         if (!cancelled) setFallback(data);
       })

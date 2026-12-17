@@ -5,9 +5,10 @@ import { getBackendApiUrl, backendFetch } from "@/lib/backend-api";
 import { revalidateProductCatalog } from "@/lib/revalidate-catalog";
 
 export async function GET(request: Request) {
-  const search = new URL(request.url).searchParams.get("view") === "search";
+  const view = new URL(request.url).searchParams.get("view");
+  const path = view === "home" || view === "search" ? `products?view=${view}` : "products";
   try {
-    const response = await backendFetch(getBackendApiUrl(search ? "products?view=search" : "products"), {
+    const response = await backendFetch(getBackendApiUrl(path), {
       cache: "no-store",
       headers: { Accept: "application/json" },
     });

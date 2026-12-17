@@ -8,6 +8,7 @@ import { Container } from "@/components/ui/Container";
 import { Section } from "@/components/ui/Section";
 
 import { useEffect, useState } from "react";
+import { fetchHomeFallback } from "@/lib/home-catalog";
 import { mapCatalogProducts, type CatalogProduct } from "@/lib/catalog-api";
 import { ProductCard } from "./ProductCard";
 
@@ -22,11 +23,7 @@ export function NewArrivals({ initialProducts = [], catalogLoaded = false }: { i
   useEffect(() => {
     if (catalogLoaded || initialProducts.length > 0) return;
     let cancelled = false;
-    fetch("/api/products", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("catalog");
-        return (await response.json()) as CatalogProduct[];
-      })
+    fetchHomeFallback()
       .then((data) => {
         if (!cancelled) setFallback(data);
       })
