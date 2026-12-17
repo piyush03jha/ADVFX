@@ -60,8 +60,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     // The API may return either a flat array or a paginated response depending
     // on deployment version; accept both without emitting non-product entries.
-    const response = await fetch(getBackendApiUrl("products"), {
-      next: { revalidate: 3600 },
+    const response = await fetch(getBackendApiUrl("products?view=home"), {
+      cache: "no-store",
       headers: { Accept: "application/json" },
     });
     if (response.ok) {

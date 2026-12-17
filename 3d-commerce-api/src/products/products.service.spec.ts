@@ -23,6 +23,32 @@ describe('ProductsService', () => {
     service = new ProductsService(prisma, storage);
   });
 
+  it('keeps all homepage categories but loads details only for the visible cards', async () => {
+    const rows = Array.from({ length: 275 }, (_, i) => ({
+      id: String(i), category: { name: String(i) }, createdAt: new Date(i),
+      metrics: { unitsSold: 275 - i }, status: 'ACTIVE',
+    }));
+    prisma.product.findMany.mockResolvedValueOnce(rows).mockImplementationOnce(({ where }) =>
+      rows.filter(row => where.id.in.includes(row.id)).map(row => ({ ...row, variants: [row.id] })));
+    prisma.productReview.groupBy.mockResolvedValue([]);
+    prisma.siteSetting.findUnique.mockResolvedValue(null);
+    const result = await service.homeCatalog();
+    expect(result).toHaveLength(275);
+    expect(result.filter(row => 'variants' in row).map(row => row.id))
+      .toEqual(['0', '1', '2', '3', '271', '272', '273', '274']);
+    expect(result[0]).toMatchObject({ isBestseller: true });
+    expect(result[20]).toMatchObject({ category: { name: '20' } });
+    expect(prisma.product.findMany.mock.calls[0][0].select.variants).toBeUndefined();
+  });
+
+  it('searches all active products without fetching media or prices', async () => {
+    await service.searchIndex();
+    expect(prisma.product.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, description: true, category: { select: { name: true } } },
+    }));
+  });
+
   it('filters and sorts the shop by active variant prices, not the legacy product price', async () => {
     const variantProduct = (id: string, createdAt: string, amounts: number[]) => ({
       id,
@@ -119,10 +145,34 @@ describe('ProductsService', () => {
         },
         product: { findUnique: jest.fn().mockResolvedValue({ material }) },
         productVariantPrice: { upsert: jest.fn(), update: jest.fn() },
+        materialPricingRule: { findFirst: jest.fn().mockResolvedValue({
+          currency: 'INR', pricePerKgMinor: 100000, wastageRateBps: 0,
+          electricityKwhMilli: 0, machineHoursMilli: 0,
+        }) },
+        productCostRule: { findUnique: jest.fn().mockResolvedValue(null) },
+        manufacturingRate: { findUnique: jest.fn().mockResolvedValue(null) },
+        sizeManufacturingRule: { findUnique: jest.fn().mockResolvedValue(null) },
       } as any;
       prisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
       return service.updateVariant('p1', 'v1', input).then(() => tx);
     };
+
+    it.each([null, { isActive: true, amountMinor: 0 }, { isActive: false, amountMinor: 900 }])(
+      'repairs an unpriced size on saving unchanged weight with a configured material (%j)',
+      async price => {
+        const tx = await run({ ...baseVariant, price }, { weightGrams: 100, priceOverride: null }, 'PLA');
+        expect(tx.productVariantPrice.upsert).toHaveBeenCalledWith({
+          where: { variantId: 'v1' },
+          create: expect.objectContaining({ amountMinor: 10000, isActive: true }),
+          update: expect.objectContaining({ amountMinor: 10000, isActive: true }),
+        });
+      },
+    );
+
+    it('does not invent a selling price without a material', async () => {
+      const tx = await run({ ...baseVariant, price: null }, { weightGrams: 345 }, null);
+      expect(tx.productVariantPrice.upsert).not.toHaveBeenCalled();
+    });
 
     it('stores a manual price in minor units and flags it as an override', async () => {
       const tx = await run({ ...baseVariant, price: { priceOverrideMinor: null } }, { priceOverride: 1234.5 }, 'Resin');

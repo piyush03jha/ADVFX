@@ -60,7 +60,7 @@ type FaqEntry = { question: string; answer: string };
 async function loadFaqs(): Promise<FaqEntry[]> {
   try {
     const response = await fetch(getBackendApiUrl("site-content/faq"), {
-      next: { revalidate: 60 },
+      cache: "no-store",
     });
     if (!response.ok) return fallbackFaqs;
     const data = (await response.json()) as { value?: unknown };

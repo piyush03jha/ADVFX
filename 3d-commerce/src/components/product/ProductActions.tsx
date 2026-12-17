@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import {
@@ -233,84 +234,92 @@ export function ProductActions({ product, selectedVariantId, quantity, onVariant
         ) : null}
       </div>
 
-      <div className="mt-4 sm:mt-5">
-        <p className="mb-2 text-[9px] font-medium uppercase tracking-[0.18em] text-primary">
-          Quantity
-        </p>
+      {displayPrice <= 0 ? (
+        <Link className="mt-4 block rounded-full border border-primary px-4 py-3 text-center text-sm" href="/contact">
+          Ask for price
+        </Link>
+      ) : (
+        <>
+          <div className="mt-4 sm:mt-5">
+            <p className="mb-2 text-[9px] font-medium uppercase tracking-[0.18em] text-primary">
+              Quantity
+            </p>
 
-        <div className="flex h-10 w-28 items-center justify-between border border-white/[0.08] bg-white/[0.015]">
-          <button
-            type="button"
-            aria-label="Decrease quantity"
-            onClick={() => onQuantityChange(Math.max(1, quantity - 1))}
-            className="flex h-full w-9 items-center justify-center text-muted transition-colors hover:text-foreground"
-          >
-            <IconMinus size={13} />
-          </button>
+            <div className="flex h-10 w-28 items-center justify-between border border-white/[0.08] bg-white/[0.015]">
+              <button
+                type="button"
+                aria-label="Decrease quantity"
+                onClick={() => onQuantityChange(Math.max(1, quantity - 1))}
+                className="flex h-full w-9 items-center justify-center text-muted transition-colors hover:text-foreground"
+              >
+                <IconMinus size={13} />
+              </button>
 
-          <span className="min-w-4 text-center text-xs font-medium text-foreground">
-            {quantity}
-          </span>
+              <span className="min-w-4 text-center text-xs font-medium text-foreground">
+                {quantity}
+              </span>
 
-          <button
-            type="button"
-            aria-label="Increase quantity"
-            onClick={() => onQuantityChange(quantity + 1)}
-            className="flex h-full w-9 items-center justify-center text-muted transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <IconPlus size={13} />
-          </button>
-        </div>
-      </div>
+              <button
+                type="button"
+                aria-label="Increase quantity"
+                onClick={() => onQuantityChange(quantity + 1)}
+                className="flex h-full w-9 items-center justify-center text-muted transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <IconPlus size={13} />
+              </button>
+            </div>
+          </div>
 
-      <div className="mt-4 flex items-baseline gap-2 sm:mt-5 sm:gap-3">
-        <p className="rounded-full bg-foreground/10 px-4 py-1.5 text-xl font-bold tracking-tight text-foreground">
-          ₹{(displayPrice * quantity).toLocaleString("en-IN")}
-        </p>
-        <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Size × quantity</span>
-        {selectedVariant?.oldPrice !== undefined ? (
-          <span className="text-sm text-muted line-through">
-            ₹{selectedVariant.oldPrice.toLocaleString("en-IN")}
-          </span>
-        ) : null}
-      </div>
+          <div className="mt-4 flex items-baseline gap-2 sm:mt-5 sm:gap-3">
+            <p className="rounded-full bg-foreground/10 px-4 py-1.5 text-xl font-bold tracking-tight text-foreground">
+              ₹{(displayPrice * quantity).toLocaleString("en-IN")}
+            </p>
+            <span className="text-[9px] uppercase tracking-[0.14em] text-muted">Size × quantity</span>
+            {selectedVariant?.oldPrice !== undefined ? (
+              <span className="text-sm text-muted line-through">
+                ₹{selectedVariant.oldPrice.toLocaleString("en-IN")}
+              </span>
+            ) : null}
+          </div>
 
-      {(error || cartError) ? (
-        <p role="alert" className="mt-3 text-xs text-red-400">
-          {error ?? cartError}
-        </p>
-      ) : null}
+          {(error || cartError) ? (
+            <p role="alert" className="mt-3 text-xs text-red-400">
+              {error ?? cartError}
+            </p>
+          ) : null}
 
-      <div className="mt-4 grid grid-cols-1 gap-2 sm:mt-5 sm:grid-cols-2">
-        <Button
-          type="button"
-          onClick={() => void addToCart()}
-          disabled={!product.ordersEnabled || pending}
-          className="min-h-12 bg-primary text-white shadow-[0_0_30px_var(--glow-primary)] hover:bg-primary-hover"
-        >
-          {added ? (
-            <>
-              <IconCheck size={17} />
-              {pending ? "Adding…" : "Added to cart"}
-            </>
-          ) : (
-            <>
-              <IconShoppingCart size={17} />
-              {!product.ordersEnabled ? "Orders paused" : pending ? "Adding…" : "Add to Cart"}
-            </>
-          )}
-        </Button>
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:mt-5 sm:grid-cols-2">
+            <Button
+              type="button"
+              onClick={() => void addToCart()}
+              disabled={!product.ordersEnabled || pending}
+              className="min-h-12 bg-primary text-white shadow-[0_0_30px_var(--glow-primary)] hover:bg-primary-hover"
+            >
+              {added ? (
+                <>
+                  <IconCheck size={17} />
+                  {pending ? "Adding…" : "Added to cart"}
+                </>
+              ) : (
+                <>
+                  <IconShoppingCart size={17} />
+                  {!product.ordersEnabled ? "Orders paused" : pending ? "Adding…" : "Add to Cart"}
+                </>
+              )}
+            </Button>
 
-        <button
-          type="button"
-          onClick={() => void buyNow()}
-          disabled={!product.ordersEnabled || pending || buying}
-          className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-primary/60 bg-transparent px-5 text-xs font-medium uppercase tracking-[0.14em] text-primary transition-all hover:bg-primary/8"
-        >
-          <IconSparkles size={15} />
-          {!product.ordersEnabled ? "Unavailable" : buying ? "Opening…" : "Buy Now"}
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={() => void buyNow()}
+              disabled={!product.ordersEnabled || pending || buying}
+              className="flex min-h-12 items-center justify-center gap-2 rounded-full border border-primary/60 bg-transparent px-5 text-xs font-medium uppercase tracking-[0.14em] text-primary transition-all hover:bg-primary/8"
+            >
+              <IconSparkles size={15} />
+              {!product.ordersEnabled ? "Unavailable" : buying ? "Opening…" : "Buy Now"}
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

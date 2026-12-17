@@ -38,8 +38,8 @@ const FAQ = dynamic(() =>
   import("@/components/home/FAQ").then((m) => m.FAQ),
 );
 
-// Revalidate homepage data periodically.
-export const revalidate = 3600;
+// Prices must reflect the latest committed admin edits.
+export const revalidate = 0;
 
 export const metadata: Metadata = {
   title: {
@@ -53,8 +53,8 @@ export const metadata: Metadata = {
 
 async function loadProducts(): Promise<CatalogProduct[]> {
   try {
-    const response = await fetch(getBackendApiUrl("products"), {
-      next: { revalidate: 3600, tags: ["catalog-products"] },
+    const response = await fetch(getBackendApiUrl("products?view=home"), {
+      cache: "no-store",
       headers: { Accept: "application/json" },
     });
 
@@ -103,7 +103,7 @@ async function loadProducts(): Promise<CatalogProduct[]> {
 async function loadFaq(): Promise<FAQItem[]> {
   try {
     const response = await fetch(getBackendApiUrl("site-content/faq"), {
-      next: { revalidate: 3600 },
+      cache: "no-store",
       headers: { Accept: "application/json" },
     });
 

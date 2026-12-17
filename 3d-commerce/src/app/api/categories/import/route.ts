@@ -1,3 +1,4 @@
+import { revalidateProductCatalog } from "@/lib/revalidate-catalog";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { ADMIN_COOKIE } from "@/app/api/auth/admin/login/route";
@@ -20,6 +21,9 @@ export async function POST(request: Request) {
       cache: "no-store",
     });
     const data = await response.json().catch(() => null);
+    if (response.ok && data?.ok && data.dryRun === false) {
+      revalidateProductCatalog();
+    }
     return NextResponse.json(data ?? { error: "Category import failed." }, { status: response.status });
   } catch {
     return NextResponse.json({ error: "Category service is unavailable." }, { status: 503 });

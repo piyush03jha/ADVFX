@@ -85,6 +85,9 @@ export default function AdminProductCard({product:p,...props}:Props){const {cate
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div><p className="text-[9px] uppercase tracking-[0.12em] text-muted">Size-specific pricing</p><p className="mt-1 text-[10px] text-muted">Prices are calculated from material and weight. To set your own price for a size, enter it in the Override price box for that size; clear the box to go back to the calculated price.</p></div>
         </div>
+        {!p.material?.trim() && p.variants?.some(v => v.isActive && v.price?.priceOverrideMinor == null) && (
+          <p className="mt-2 text-xs text-amber-500">Automatic pricing needs a material. Select it under Edit product and save specifications, or set a manual price for each size.</p>
+        )}
         {(p.variants||[]).length===0 ? <div className="mt-3 rounded-xl border border-dashed border-border p-4"><p className="text-xs text-muted">This product has no size variants yet, so there are no price fields to edit. Add standard sizes to enable size-specific pricing.</p><button type="button" onClick={()=>void ensureStandardVariants(p.id)} disabled={saving} className="mt-3 rounded-lg bg-foreground px-3 py-2 text-[10px] font-semibold text-background">{saving?"Adding sizes…":"Add standard sizes & enable pricing"}</button></div> : <form key={(p.variants||[]).map(v=>v.id+":"+(v.size??"")+":"+(v.weightGrams??"")+":"+(v.price?.amountMinor??"")+":"+(v.price?.priceOverrideMinor??"")).join("|")} onSubmit={e=>{e.preventDefault();const fd=new FormData(e.currentTarget);void updateVariants(p.id,(p.variants||[]).map(v=>({variantId:v.id,payload:{name:String(fd.get("name_"+v.id)||""),size:fd.get("sizeCm_"+v.id)===""?"":Number(fd.get("sizeCm_"+v.id))+" cm",weightGrams:fd.get("weightGrams_"+v.id)===""?null:Number(fd.get("weightGrams_"+v.id)),priceOverride:fd.get("override_"+v.id)===""?null:Number(fd.get("override_"+v.id))}})))}} className="mt-3">
         <div className="grid gap-2 lg:grid-cols-3">
           {(p.variants||[]).map(v=><div key={v.id} className="rounded-xl border border-border bg-background/50 p-3">
@@ -94,7 +97,7 @@ export default function AdminProductCard({product:p,...props}:Props){const {cate
               <input name={"weightGrams_"+v.id} defaultValue={v.weightGrams==null?"":String(v.weightGrams)} type="number" min="0.01" step="0.01" placeholder="Model weight · grams" className="col-span-2 h-8 rounded-lg border border-border bg-background px-2 text-[10px]"/>
               <div className="col-span-2 rounded-lg border border-border bg-surface px-2 py-2">
                 <p className="text-[9px] text-muted">{v.price?.priceOverrideMinor!=null?"Custom selling price (manual)":"Calculated selling price"} · excl. GST</p>
-                <p className="mt-0.5 text-xs font-semibold">{v.price?.isActive?new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format((v.price.amountMinor||0)/100):"Configure manufacturing pricing"}</p>
+                <p className="mt-0.5 text-xs font-semibold">{v.price?.isActive && v.price.amountMinor > 0 ? new Intl.NumberFormat("en-IN",{style:"currency",currency:"INR",maximumFractionDigits:2}).format((v.price.amountMinor||0)/100):!p.material?.trim()?"Select material":!v.weightGrams?"Enter weight or override price":"Check manufacturing pricing"}</p>
               </div>
               <label className="col-span-2 block">
                 <span className="text-[9px] text-muted">Override price (₹, excl. GST) · leave blank to use the calculated price</span>
@@ -143,7 +146,7 @@ export default function AdminProductCard({product:p,...props}:Props){const {cate
             </div>
           </div>
           {assetBusy&&uploadProgress[p.id]!==undefined&&<div className="mt-3">
-            <div className="mb-1 flex items-center justify-between text-[9px] text-muted"><span>Uploading files…</span><span>{uploadProgress[p.id]}%</span></div>
+            <div className="mb-1 flex items-center justify-between text-[9px] text-muted"><span>{uploadProgress[p.id] === 100 ? "Finalizing upload…" : "Uploading files…"}</span><span>{uploadProgress[p.id]}%</span></div>
             <div className="h-1.5 overflow-hidden rounded-full bg-border"><div className="h-full bg-foreground transition-all" style={{width:uploadProgress[p.id]+"%"}} /></div>
           </div>}
           {assetMessage&&<p className="mt-3 text-[10px] text-muted">{assetMessage}</p>}

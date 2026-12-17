@@ -295,6 +295,19 @@ describe("uncapped conversion upload sessions", () => {
     expect(session.parts).toHaveLength(38);
     expect(session.partSize).toBe(8 * 1024 * 1024);
   });
+  it("returns a retryable status after a dropped storage connection", async () => {
+    const prisma = { threeDConversionJob: {
+      create: jest.fn().mockResolvedValue({ id: "j" }), update: jest.fn().mockResolvedValue({}),
+    } } as any;
+    const storage = {
+      createMultipartUpload: jest.fn().mockRejectedValue(new TypeError("fetch failed")),
+      delete: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const service = new ThreeDConversionService(prisma, storage);
+    await expect(service.start("model.glb", 123)).rejects.toMatchObject({ status: 503 });
+    expect(prisma.threeDConversionJob.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ stage: "FAILED" }) }));
+  });
   it("rejects empty uploads before allocating a storage session", async () => {
     const service = new ThreeDConversionService({} as any, {} as any);
     await expect(service.start("empty.stl", 0)).rejects.toThrow(/non-empty/);

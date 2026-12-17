@@ -1,5 +1,6 @@
 import {
   Body,
+  Headers,
   Req,
   BadRequestException,
   Res,
@@ -34,7 +35,9 @@ export class ProductsController {
   ) {}
 
   @Get()
-  findAll() {
+  findAll(@Query('view') view?: string) {
+    if (view === 'home') return this.productsService.homeCatalog();
+    if (view === 'search') return this.productsService.searchIndex();
     return this.productsService.findAll();
   }
 
@@ -154,8 +157,8 @@ export class ProductsController {
 
   @UseGuards(AuthGuard, AdminGuard)
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
-    return this.productsService.update(id, dto);
+  update(@Param('id') id: string, @Body() dto: UpdateProductDto, @Headers('prefer') prefer?: string) {
+    return this.productsService.update(id, dto, prefer === 'return=minimal');
   }
 
   @UseGuards(AuthGuard, AdminGuard)

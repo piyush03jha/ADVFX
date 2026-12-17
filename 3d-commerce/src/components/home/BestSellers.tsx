@@ -7,25 +7,22 @@ import { IconArrowUpRight } from "@tabler/icons-react";
 import { Button } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
 import { ProductCard } from "@/components/home/ProductCard";
-import { mapCatalogProducts, type CatalogProduct, type StorefrontProduct } from "@/lib/catalog-api";
+import { fetchHomeFallback } from "@/lib/home-catalog";
+import { mapCatalogProducts, type CatalogProduct } from "@/lib/catalog-api";
 import Link from "next/link";
 
 export function BestSellers({ initialProducts = [], catalogFact, catalogLoaded = false }: { initialProducts?: CatalogProduct[]; catalogFact?: string | null; catalogLoaded?: boolean }) {
   const shouldReduceMotion = useReducedMotion();
-  const [products, setProducts] = useState<StorefrontProduct[]>(() =>
-    mapCatalogProducts(initialProducts.filter((product) => product.status === "ACTIVE" && product.isBestseller)).slice(0, 4),
-  );
+  const [fallback, setFallback] = useState<CatalogProduct[]>([]);
+  const source = catalogLoaded || initialProducts.length ? initialProducts : fallback;
+  const products = mapCatalogProducts(source.filter(p => p.status === "ACTIVE" && p.isBestseller).slice(0, 4));
 
   useEffect(() => {
     if (catalogLoaded || initialProducts.length > 0) return;
     let cancelled = false;
-    fetch("/api/products")
-      .then(async (response) => {
-        if (!response.ok) throw new Error("catalog");
-        return (await response.json()) as CatalogProduct[];
-      })
+    fetchHomeFallback()
       .then((data) => {
-        if (!cancelled) setProducts(mapCatalogProducts(data.filter((product) => product.status === "ACTIVE" && product.isBestseller)).slice(0, 4));
+        if (!cancelled) setFallback(data);
       })
       .catch(() => undefined);
     return () => { cancelled = true; };

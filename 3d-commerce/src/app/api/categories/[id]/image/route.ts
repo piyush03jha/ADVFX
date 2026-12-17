@@ -1,3 +1,4 @@
+import { revalidateProductCatalog } from "@/lib/revalidate-catalog";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
@@ -41,6 +42,9 @@ export async function POST(
 
     const data = await response.json().catch(() => null);
 
+    if (response.ok) {
+      revalidateProductCatalog();
+    }
     return NextResponse.json(
       data ?? { error: "Category image upload failed." },
       { status: response.status },

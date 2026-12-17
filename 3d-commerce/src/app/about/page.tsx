@@ -15,8 +15,8 @@ export const metadata: Metadata = {
 async function loadCatalogSummary(): Promise<{ productCount: number; categoryNames: string[] }> {
   try {
     const [productResponse, categoryResponse] = await Promise.all([
-      fetch(getBackendApiUrl("products"), { next: { revalidate: 3600 } }),
-      fetch(getBackendApiUrl("categories"), { next: { revalidate: 3600 } }),
+      fetch(getBackendApiUrl("products?view=home"), { cache: "no-store" }),
+      fetch(getBackendApiUrl("categories"), { cache: "no-store" }),
     ]);
     const products: unknown = productResponse.ok ? await productResponse.json() : [];
     const categories: unknown = categoryResponse.ok ? await categoryResponse.json() : [];

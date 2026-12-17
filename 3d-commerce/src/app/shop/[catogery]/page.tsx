@@ -9,7 +9,7 @@ import { categorySeo } from "@/lib/category-seo";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { NO_INDEX, absoluteUrl } from "@/lib/site";
 
-export const revalidate = 60;
+export const revalidate = 0;
 
 export default async function ShopCategoryPage({
   params,

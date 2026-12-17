@@ -28,3 +28,18 @@ export function selectHomeCatalog(products: CatalogProduct[]) {
   }
   return { bestSellers, newArrivals, categoryImages };
 }
+
+// Share only the pending browser request. Never reuse a completed catalog.
+let pendingHome: Promise<CatalogProduct[]> | undefined;
+
+export function fetchHomeFallback(): Promise<CatalogProduct[]> {
+  pendingHome ??= fetch("/api/products?view=home", { cache: "no-store" })
+    .then(async response => {
+      if (!response.ok) throw new Error("Catalog unavailable");
+      const rows = await response.json();
+      if (!Array.isArray(rows)) throw new Error("Invalid catalog");
+      return rows;
+    })
+    .finally(() => { pendingHome = undefined; });
+  return pendingHome;
+}

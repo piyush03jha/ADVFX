@@ -5,6 +5,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -16,7 +17,7 @@ import { CreateProductReviewDto } from './dto/create-product-review.dto';
 import { StorageService } from '../storage/storage.service';
 import sharp from 'sharp';
 import { createHmac } from 'node:crypto';
-import { calculateManufacturingPrice, normalizePricingSize, requiresWeightForPricing } from '../pricing/manufacturing-pricing';
+import { createPricingCache, calculateManufacturingPrice, normalizePricingSize, requiresWeightForPricing } from '../pricing/manufacturing-pricing';
 import { sellsInSizes, sizeVariantsOf } from './product-sizes';
 import { recalculateFixedSizePrice } from './fixed-size-price';
 
@@ -139,16 +140,18 @@ export class ProductsService {
       where: { productId, isActive: true },
       select: { id: true, name: true, size: true, weightGrams: true, price: { select: { priceOverrideMinor: true } } },
     });
+    const cache = createPricingCache();
     for (const variant of variants) {
       // A manually set size price stays as the admin entered it.
       if (variant.price?.priceOverrideMinor != null) continue;
-      const sizeKey = normalizePricingSize(variant.name) || normalizePricingSize(variant.size);
-      const perKgRule = await tx.materialPricingRule.findFirst({ where: { material: { equals: material, mode: 'insensitive' }, sizeKey: { in: [sizeKey, 'all'] }, isActive: true, pricePerKgMinor: { gt: 0 } } });
-      if (perKgRule && variant.weightGrams == null) {
+      if (variant.weightGrams == null && await requiresWeightForPricing(tx, {
+        material, size: variant.size, variantName: variant.name,
+      })) {
         await tx.productVariantPrice.updateMany({ where: { variantId: variant.id }, data: { isActive: false } });
         continue;
       }
       const calculated = await calculateManufacturingPrice(tx, {
+        cache,
         productId,
         material,
         size: variant.size,
@@ -239,9 +242,18 @@ export class ProductsService {
           updated.size !== variant.size ||
           updated.weightGrams !== variant.weightGrams;
 
-        if (clearing && !material) {
-          await tx.productVariantPrice.update({ where: { variantId }, data: { priceOverrideMinor: null, isActive: false } });
-        } else if (material && (clearing || (changed && !hadOverride))) {
+        // A repeat save must repair missing or inactive automatic prices even
+        // when the weight did not change. Preserve all manual overrides.
+        const repair = updated.isActive && (!variant.price?.isActive || !(variant.price.amountMinor > 0));
+        const recalculate = clearing || (!hadOverride && (changed || repair));
+        const missingWeight = recalculate && material && !updated.weightGrams &&
+          await requiresWeightForPricing(tx, { material, size: updated.size, variantName: updated.name });
+
+        if (recalculate && (!material || missingWeight)) {
+          if (variant.price && (clearing || missingWeight)) {
+            await tx.productVariantPrice.update({ where: { variantId }, data: { priceOverrideMinor: null, isActive: false } });
+          }
+        } else if (material && recalculate) {
           const calculated = await calculateManufacturingPrice(tx, {
             productId,
             material,
@@ -249,16 +261,18 @@ export class ProductsService {
             variantName: updated.name,
             weightGrams: updated.weightGrams,
           });
-          await tx.productVariantPrice.update({
+          const priceData = {
+            currency: calculated.currency,
+            amountMinor: calculated.amountMinor,
+            compareAtMinor: null,
+            costBreakdown: calculated.costBreakdown,
+            priceOverrideMinor: null,
+            isActive: true,
+          };
+          await tx.productVariantPrice.upsert({
             where: { variantId },
-            data: {
-              currency: calculated.currency,
-              amountMinor: calculated.amountMinor,
-              compareAtMinor: null,
-              costBreakdown: calculated.costBreakdown,
-              priceOverrideMinor: null,
-              isActive: true,
-            },
+            create: { variantId, ...priceData },
+            update: priceData,
           });
         }
       }
@@ -346,16 +360,9 @@ export class ProductsService {
     return { message: 'Product variant deactivated successfully' };
   }
 
-  async findAll() {
-    const products = await this.prisma.product.findMany({
-      where: { status: 'ACTIVE' },
-      include: {
-        ...this.publicProductInclude(),
-        metrics: true,
-      },
-      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
-    });
-
+  private bestsellers(products: Array<{ id: string; metrics: {
+    unitsSold: number; purchaseCount: number; cartAddCount: number; viewCount: number;
+  } | null }>) {
     const bestsellerScores = products
       .map((product) => ({
         id: product.id,
@@ -368,9 +375,72 @@ export class ProductsService {
       .sort((a, b) => b.score - a.score)
       .slice(0, 8);
 
-    const bestsellerIds = new Set(bestsellerScores.map((item) => item.id));
-    const ratings = await this.reviewAggregates(products.map((product) => product.id));
-    const saleCampaign = await this.storefrontSaleCampaign();
+    return new Set(bestsellerScores.map((item) => item.id));
+  }
+
+  searchIndex() {
+    return this.prisma.product.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, name: true, description: true, category: { select: { name: true } } },
+      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async homeCatalog() {
+    // Keep the full category and SEO inventory. Only eight cards need prices and variants.
+    const rows = await this.prisma.product.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        id: true, name: true, slug: true, status: true, createdAt: true, updatedAt: true,
+        category: { select: { id: true, name: true, slug: true, parentId: true } },
+        media: {
+          where: { type: 'IMAGE', url: { not: '' } },
+          select: { type: true, url: true, isPrimary: true },
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }], take: 1,
+        },
+        metrics: { select: { unitsSold: true, purchaseCount: true, cartAddCount: true, viewCount: true } },
+      },
+    });
+    const top = this.bestsellers(rows);
+    const best = rows.filter(row => top.has(row.id)).slice(0, 4);
+    const recent = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 4);
+    const ids = [...new Set([...best, ...recent].map(row => row.id))];
+    if (!ids.length) return [];
+    const [details, ratings, saleCampaign] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { id: { in: ids }, status: 'ACTIVE' },
+        include: { ...this.publicProductInclude(), files: false },
+      }),
+      this.reviewAggregates(ids),
+      this.storefrontSaleCampaign(),
+    ]);
+    const cards = new Map(details.map(product => [product.id, product]));
+    return rows.map(({ metrics, ...row }) => {
+      const card = cards.get(row.id);
+      return card ? {
+        ...card, metrics, saleCampaign, isBestseller: top.has(row.id),
+        rating: ratings.get(row.id)?.rating ?? 0,
+        reviewCount: ratings.get(row.id)?.reviewCount ?? 0,
+      } : row;
+    });
+  }
+
+  async findAll() {
+    const products = await this.prisma.product.findMany({
+      where: { status: 'ACTIVE' },
+      include: {
+        ...this.publicProductInclude(),
+        metrics: true,
+      },
+      orderBy: [{ isFeatured: 'desc' }, { isTrending: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const bestsellerIds = this.bestsellers(products);
+    const [ratings, saleCampaign] = await Promise.all([
+      this.reviewAggregates(products.map((product) => product.id)),
+      this.storefrontSaleCampaign(),
+    ]);
 
     return products.map((product) => ({
       ...product,
@@ -457,7 +527,8 @@ export class ProductsService {
     let total: number;
     let page = requestedPage;
     let pageIds: string[];
-    let ratingMap: Map<string, { rating: number; reviewCount: number }>;
+    let existingRatings: Awaited<ReturnType<ProductsService['reviewAggregates']>> | undefined;
+    let existingSale: Awaited<ReturnType<ProductsService['storefrontSaleCampaign']>> | undefined;
 
     if (needsInMemory) {
       const [candidates, ratings, candidateSale] = await Promise.all([
@@ -489,13 +560,14 @@ export class ProductsService {
         this.reviewAggregates(),
         this.storefrontSaleCampaign(),
       ]);
-      ratingMap = ratings;
+      existingRatings = ratings;
+      existingSale = candidateSale;
 
       const rows = candidates
         .map((row) => {
           const variantPrices = sizeVariantsOf(row, row.variants)
             .map((variant) => variant.price)
-            .filter((price): price is NonNullable<typeof price> => Boolean(price?.isActive));
+            .filter((price): price is NonNullable<typeof price> => Boolean(price?.isActive && price.amountMinor > 0));
           const pool = variantPrices.length ? variantPrices : row.prices;
           const inrPool = pool.filter((price) => price.currency === 'INR');
           const cheapest = (inrPool.length ? inrPool : pool).reduce<number | null>(
@@ -552,11 +624,10 @@ export class ProductsService {
         take: pageSize,
       });
       pageIds = ids.map((row) => row.id);
-      ratingMap = await this.reviewAggregates(pageIds);
     }
 
-    const products = pageIds.length
-      ? await this.prisma.product.findMany({
+    const pageProducts = pageIds.length
+      ? this.prisma.product.findMany({
           where: { id: { in: pageIds } },
           include: {
             category: { include: { parent: { select: { id: true, ordersEnabled: true } } } },
@@ -588,10 +659,14 @@ export class ProductsService {
             metrics: true,
           },
         })
-      : [];
+      : Promise.resolve([] as never[]);
 
-    const saleCampaign = await this.storefrontSaleCampaign();
-    const byId = new Map(products.map((product) => [product.id, product]));
+    const [products, ratingMap, saleCampaign] = await Promise.all([
+      pageProducts,
+      existingRatings ?? this.reviewAggregates(pageIds),
+      existingSale ?? this.storefrontSaleCampaign(),
+    ]);
+    const byId = new Map(products.map((product) => [product.id, product] as const));
     const items = pageIds
       .map((id) => byId.get(id))
       .filter((product): product is NonNullable<typeof product> => Boolean(product))
@@ -667,6 +742,7 @@ export class ProductsService {
    * hero table.
    */
   async findHeroProducts() {
+    const [limit, saleCampaign] = await Promise.all([this.heroLimit(), this.storefrontSaleCampaign()]);
     const products = await this.prisma.product.findMany({
       where: {
         status: 'ACTIVE',
@@ -680,10 +756,8 @@ export class ProductsService {
       },
       include: this.heroProductInclude(),
       orderBy: { createdAt: 'desc' },
-      take: await this.heroLimit(),
+      take: limit,
     });
-
-    const saleCampaign = await this.storefrontSaleCampaign();
     return products
       .map((product) => {
         const hero = this.toHeroProduct(product);
@@ -1096,12 +1170,38 @@ export class ProductsService {
     };
   }
 
-  async update(id: string, dto: UpdateProductDto) {
-    await this.ensureProductExists(id);
+  async update(id: string, dto: UpdateProductDto, minimal = false) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.saveProduct(id, dto, minimal);
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError)) throw error;
+        // Only replay conflicts that PostgreSQL has already rolled back.
+        if (error.code === 'P2034' && attempt < 2) continue;
+        if (error.code === 'P2003' && dto.categoryId) {
+          throw new BadRequestException('Invalid category. Refresh the catalog and choose an existing category.');
+        }
+        if (error.code === 'P2025') throw new NotFoundException('Product no longer exists. Refresh the catalog.');
+        if (error.code === 'P2002' && dto.slug) throw new ConflictException('A product with this slug already exists.');
+        if (['P2024', 'P2028', 'P2034'].includes(error.code)) {
+          throw new ServiceUnavailableException('The database was busy. Unable to finish the save. Please retry.');
+        }
+        throw error;
+      }
+    }
+  }
 
-    if (dto.slug) await this.ensureSlugAvailable(dto.slug, id);
+  private async saveProduct(id: string, dto: UpdateProductDto, minimal: boolean) {
+    const productData = { ...dto };
+    if (dto.material !== undefined) productData.material = dto.material?.trim() ?? '';
+    const touchesPricingInputs = dto.status !== undefined || dto.material !== undefined ||
+      dto.hasSizes !== undefined || dto.fixedWeightGrams !== undefined;
 
-    const productData = dto;
+    // The catalog reloads after saving. A details-only edit needs just one
+    // statement, even for products with many media files and variants.
+    if (minimal && !touchesPricingInputs) {
+      return this.prisma.product.update({ where: { id }, data: productData, select: { id: true } });
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const current = await tx.product.findUniqueOrThrow({
@@ -1114,12 +1214,10 @@ export class ProductsService {
       // changed, so unrelated edits (hero toggle, badges, pausing orders) are
       // never blocked.
       const nextWeight = dto.fixedWeightGrams ?? current.fixedWeightGrams;
-      const touchesPricingInputs =
-        dto.status !== undefined || dto.material !== undefined || dto.hasSizes !== undefined || dto.fixedWeightGrams !== undefined;
       if (
         touchesPricingInputs &&
         (dto.status ?? current.status) === 'ACTIVE' &&
-        !(dto.material ?? current.material)?.trim()
+        !(dto.material !== undefined ? productData.material : current.material)?.trim()
       ) {
         throw new BadRequestException('An active product must have a material for manufacturing price calculation.');
       }
@@ -1128,7 +1226,7 @@ export class ProductsService {
       }
       await tx.product.update({ where: { id }, data: productData });
 
-      const nextMaterial = dto.material?.trim();
+      const nextMaterial = productData.material;
       if (dto.material !== undefined && !nextMaterial) {
         await tx.productVariantPrice.updateMany({
           where: { variant: { is: { productId: id } } },
@@ -1156,11 +1254,12 @@ export class ProductsService {
         await this.recalculateSizePrices(tx, id, effectiveMaterial);
       }
 
+      if (minimal) return { id };
       return tx.product.findUniqueOrThrow({
         where: { id },
         include: this.productInclude(),
       });
-    });
+    }, { maxWait: 5000, timeout: 20000 });
   }
 
   async remove(id: string) {
@@ -1182,7 +1281,7 @@ export class ProductsService {
     const amountMinor = dto.amountMinor;
     const compareAtMinor = dto.compareAtMinor;
 
-    if (compareAtMinor !== undefined && compareAtMinor < amountMinor) {
+    if (compareAtMinor != null && compareAtMinor < amountMinor) {
       throw new ConflictException('compareAtMinor cannot be lower than amountMinor');
     }
 
@@ -1488,7 +1587,7 @@ export class ProductsService {
         (variant) =>
           variant.price?.isActive &&
           Number.isFinite(variant.price.amountMinor) &&
-          variant.price.amountMinor >= 0 &&
+          variant.price.amountMinor > 0 &&
           variant.price.currency === 'INR',
       )
       .map((variant) => ({

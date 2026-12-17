@@ -382,7 +382,7 @@ export default function ThreeDConversionPage() {
           </ul>
           <AdminButton className="mt-7" variant="primary" onClick={() => inputRef.current?.click()} disabled={uploading}>
             <IconUpload size={16} />
-            {uploading ? "Uploading " + progress + "%" : "Choose file"}
+            {uploading ? (progress === 100 ? "Finalizing upload…" : "Uploading " + progress + "%") : "Choose file"}
           </AdminButton>
           {uploading ? (
             <div className="mx-auto mt-5 h-1.5 max-w-md overflow-hidden rounded-full bg-border">

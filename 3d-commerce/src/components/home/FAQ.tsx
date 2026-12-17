@@ -20,7 +20,7 @@ import { ORDER_TYPES_FAQ_ID } from "@/lib/aeo-content.mjs";
 import { OrderOptionsTable } from "./OrderOptionsTable";
 
 export function FAQ({ initialItems = faqItems }: { initialItems?: FAQItem[] }) {
-  const [items] = useState<FAQItem[]>(initialItems);
+  const items = initialItems;
   const [openId, setOpenId] = useState<string | null>(
     items[0]?.id ?? null,
   );
