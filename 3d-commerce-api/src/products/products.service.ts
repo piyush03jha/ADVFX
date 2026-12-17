@@ -530,6 +530,40 @@ export class ProductsService {
     let existingRatings: Awaited<ReturnType<ProductsService['reviewAggregates']>> | undefined;
     let existingSale: Awaited<ReturnType<ProductsService['storefrontSaleCampaign']>> | undefined;
 
+    const cardInclude = {
+      category: { include: { parent: { select: { id: true, ordersEnabled: true } } } },
+      prices: {
+        where: {
+          isActive: true,
+          countryCode: null,
+          AND: [
+            { OR: [{ startsAt: null }, { startsAt: { lte: new Date() } }] },
+            { OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+      },
+      media: {
+        where: { type: 'IMAGE' },
+        orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+        // Keep a few candidates so the storefront can recover if an
+        // uploaded primary image is missing or temporarily unavailable.
+        take: 4,
+      },
+      // Return every active variant: the card shows the cheapest priced
+      // one, so a single unpriced first variant must not hide the rest.
+      variants: {
+        where: { isActive: true },
+        include: { price: true },
+        orderBy: { createdAt: 'asc' },
+      },
+      metrics: true,
+    } satisfies Prisma.ProductInclude;
+    const loadFirstPage = () => this.prisma.product.findMany({
+      where, include: cardInclude, orderBy: this.shopOrderBy(sort), take: pageSize,
+    });
+    let firstPage: Awaited<ReturnType<typeof loadFirstPage>> | undefined;
+
     if (needsInMemory) {
       const [candidates, ratings, candidateSale] = await Promise.all([
         this.prisma.product.findMany({
@@ -613,6 +647,15 @@ export class ProductsService {
       total = rows.length;
       page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
       pageIds = rows.slice((page - 1) * pageSize, page * pageSize).map((row) => row.id);
+    } else if (requestedPage === 1) {
+      // Page one never needs clamping. Fetch the cards directly, without
+      // waiting for the count or issuing a separate ID-only query.
+      [total, firstPage, existingSale] = await Promise.all([
+        this.prisma.product.count({ where }),
+        loadFirstPage(),
+        this.storefrontSaleCampaign(),
+      ]);
+      pageIds = firstPage.map(row => row.id);
     } else {
       total = await this.prisma.product.count({ where });
       page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
@@ -626,40 +669,12 @@ export class ProductsService {
       pageIds = ids.map((row) => row.id);
     }
 
-    const pageProducts = pageIds.length
+    const pageProducts = firstPage ?? (pageIds.length
       ? this.prisma.product.findMany({
-          where: { id: { in: pageIds } },
-          include: {
-            category: { include: { parent: { select: { id: true, ordersEnabled: true } } } },
-            prices: {
-              where: {
-                isActive: true,
-                countryCode: null,
-                AND: [
-                  { OR: [{ startsAt: null }, { startsAt: { lte: new Date() } }] },
-                  { OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
-                ],
-              },
-              orderBy: { createdAt: 'desc' },
-            },
-            media: {
-              where: { type: 'IMAGE' },
-              orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
-              // Keep a few candidates so the storefront can recover if an
-              // uploaded primary image is missing or temporarily unavailable.
-              take: 4,
-            },
-            // Return every active variant: the card shows the cheapest priced
-            // one, so a single unpriced first variant must not hide the rest.
-            variants: {
-              where: { isActive: true },
-              include: { price: true },
-              orderBy: { createdAt: 'asc' },
-            },
-            metrics: true,
-          },
+          where: { status: 'ACTIVE', id: { in: pageIds } },
+          include: cardInclude,
         })
-      : Promise.resolve([] as never[]);
+      : []);
 
     const [products, ratingMap, saleCampaign] = await Promise.all([
       pageProducts,
@@ -1555,7 +1570,8 @@ export class ProductsService {
         orderBy: { createdAt: 'desc' },
       },
       media: {
-        where: { type: 'MODEL_PREVIEW' },
+        where: { type: { in: ['MODEL_PREVIEW', 'IMAGE'] } },
+        select: { type: true, url: true, isPrimary: true },
         orderBy: { sortOrder: 'asc' },
       },
       // GLBs that exist only as product files (no MODEL_PREVIEW media row).
@@ -1605,7 +1621,8 @@ export class ProductsService {
       activePrice?.currency ??
       'INR';
 
-    const models = product.media.filter((media) => media.url.trim());
+    const images = product.media.filter((media) => media.type === 'IMAGE' && media.url.trim());
+    const models = product.media.filter((media) => media.type === 'MODEL_PREVIEW' && media.url.trim());
     const model =
       models.find((media) => media.isPrimary)?.url ??
       models[0]?.url ??
@@ -1619,6 +1636,7 @@ export class ProductsService {
       description: product.description ?? '',
       price: priceMinor != null ? priceMinor / 100 : 0,
       currency,
+      image: (images.find((item) => item.isPrimary) ?? images[0])?.url ?? null,
       model,
       category: product.category?.name ?? '',
       ordersEnabled: product.ordersEnabled && product.category?.ordersEnabled !== false && product.category?.parent?.ordersEnabled !== false,

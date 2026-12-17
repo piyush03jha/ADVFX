@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { IconButton } from "@/components/ui/IconButton";
 import { Section } from "@/components/ui/Section";
-import { resolveMediaUrl } from "@/lib/media-url";
+import { cardImageUrl, resolveMediaUrl } from "@/lib/media-url";
 import type { CategoryImageProduct } from "@/lib/home-catalog";
 import { getPublicCategoryProductCount, getVisibleShopCategories } from "@/lib/category-hierarchy.mjs";
 
@@ -173,7 +173,7 @@ function CategoryCard({
           <>
             {imageUrl ? (
               <Image
-                src={imageUrl}
+                src={cardImageUrl(imageUrl)}
                 alt={category.name}
                 fill
                 sizes="(max-width: 639px) 45vw, (max-width: 1023px) 30vw, 22vw"

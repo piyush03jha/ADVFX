@@ -1,3 +1,6 @@
+import sharp from "sharp";
+import { buffer } from "node:stream/consumers";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,6 +66,28 @@ describe("StorageService remote byte ranges", () => {
 
     expect(thrown).toBeInstanceOf(HttpException);
     expect((thrown as HttpException).getStatus()).toBe(416);
+  });
+
+  it("shares one source download across simultaneous cards and the original gallery", async () => {
+    process.env.ASSET_CACHE_MAX_MB = "64";
+    const key = "products/p/" + "a".repeat(64) + ".webp";
+    const source = await sharp(randomBytes(800 * 600 * 3), {
+      raw: { width: 800, height: 600, channels: 3 },
+    }).webp().toBuffer();
+    const remote = jest.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(new Uint8Array(source), { headers: { "content-length": String(source.length) } }),
+    );
+    const storage = new StorageService();
+    const [a, b, original] = await Promise.all([
+      storage.openCardImage(key), storage.openCardImage(key), storage.openReadStream(key),
+    ]);
+    const card = await buffer(a.stream);
+    expect(await sharp(card).metadata()).toMatchObject({ width: 480, height: 360, format: "webp" });
+    expect(card.length).toBeLessThan(source.length);
+    expect((await buffer(b.stream)).equals(card)).toBe(true);
+    expect((await buffer(original.stream)).equals(source)).toBe(true);
+    expect((await buffer((await storage.openCardImage(key)).stream)).equals(card)).toBe(true);
+    expect(remote).toHaveBeenCalledTimes(1);
   });
 
   it("downloads an object from remote storage once and serves every later range from disk", async () => {

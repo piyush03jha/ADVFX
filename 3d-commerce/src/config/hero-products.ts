@@ -6,6 +6,7 @@ export interface HeroProduct {
   price: number;
   currency: string;
   model: string;
+  image?: string | null;
   category: string;
 }
 

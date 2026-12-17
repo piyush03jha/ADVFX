@@ -67,7 +67,7 @@ function findSearchCategory(query: string, categories: ShopCategory[]) {
 export async function fetchShopPage(
   s: ShopQueryState,
   lockedCategory?: string,
-  availableCategories: ShopCategory[] = [],
+  availableCategories: ShopCategory[] | Promise<ShopCategory[]> = [],
 ): Promise<ShopPageResult | null> {
   const categoryValues = lockedCategory ? [lockedCategory] : s.categories;
 
@@ -76,7 +76,7 @@ export async function fetchShopPage(
     let fallbackFor: string | undefined;
 
     if (data.total === 0 && s.q.trim()) {
-      const fallback = findSearchCategory(s.q, availableCategories);
+      const fallback = findSearchCategory(s.q, await availableCategories);
 
       if (fallback) {
         data = await request(s, [fallback.slug], "");

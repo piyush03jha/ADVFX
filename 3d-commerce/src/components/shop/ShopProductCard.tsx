@@ -16,7 +16,7 @@ import { useCart } from "@/context/CartContext";
 import { useAuth } from "@/context/AuthContext";
 
 import type { StorefrontProduct } from "@/lib/catalog-api";
-import { resolveMediaUrl } from "@/lib/media-url";
+import { cardImageUrl, resolveMediaUrl } from "@/lib/media-url";
 import { prefetchProductMedia, prefetchProductPhotos } from "@/lib/image-prefetch";
 
 interface ShopProductCardProps {
@@ -122,12 +122,12 @@ export function ShopProductCard({ product, priority = false }: ShopProductCardPr
       <div className="relative aspect-[0.75/1] overflow-hidden bg-surface-elevated">
         <Link href={`/product/${product.slug}`} onPointerDown={() => prefetchProductPhotos(product)} onClick={prefetchModel} className="relative block h-full">
           <Image
-            src={imageSrc}
+            src={cardImageUrl(imageSrc)}
             alt={product.name}
             fill
             sizes="(min-width: 1280px) 25vw, (min-width: 768px) 33vw, 50vw"
             priority={priority}
-            loading={priority ? undefined : "eager"}
+            loading={priority ? undefined : "lazy"}
             unoptimized={!optimizable}
             onError={() => {
               // A product can have a stale/broken primary media URL while another

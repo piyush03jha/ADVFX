@@ -22,8 +22,9 @@ import {
 } from "@/lib/site";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+const geistMono = Geist_Mono({ preload: false, variable: "--font-geist-mono", subsets: ["latin"] });
 const fraunces = Fraunces({
+  preload: false,
   variable: "--font-fraunces",
   subsets: ["latin"],
   axes: ["opsz"],

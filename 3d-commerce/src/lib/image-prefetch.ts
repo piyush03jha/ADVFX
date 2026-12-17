@@ -1,3 +1,4 @@
+import { manualMediaOnly } from "./media-budget";
 import { resolveMediaUrl } from "@/lib/media-url";
 import { loadModelBuffer } from "@/lib/model-loader";
 
@@ -10,7 +11,7 @@ const isDirect = (url: string) =>
 
 /** Ask the browser to download images now so they are in its cache when the page shows them. */
 export function prefetchImages(urls: ReadonlyArray<string | null | undefined>) {
-  if (typeof window === "undefined") return;
+  if (manualMediaOnly()) return;
   for (const url of urls) {
     if (!url || requested.has(url) || !isDirect(url)) continue;
     requested.add(url);
@@ -33,9 +34,8 @@ export function prefetchProductPhotos(product: ProductMedia) {
 
 /** Warm photos and the model after an intentional product selection. */
 export function prefetchProductMedia(product: ProductMedia) {
-  if (typeof window === "undefined") return;
+  if (manualMediaOnly()) return;
   prefetchProductPhotos(product);
-  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   const model = resolveMediaUrl(product.model);
-  if (!connection?.saveData && model) void loadModelBuffer(model).catch(() => undefined);
+  if (model) void loadModelBuffer(model).catch(() => undefined);
 }

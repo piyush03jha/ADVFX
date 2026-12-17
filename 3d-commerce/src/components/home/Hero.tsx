@@ -8,6 +8,9 @@ import {
   useState,
 } from "react";
 
+import Image from "next/image";
+import { manualMediaOnly } from "@/lib/media-budget";
+import { cardImageUrl, resolveMediaUrl } from "@/lib/media-url";
 import { Container } from "@/components/ui/Container";
 import { Button } from "@/components/ui/Button";
 import { HOME_H1 } from "@/lib/site";
@@ -27,6 +30,7 @@ export function Hero() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
+  const [manual, setManual] = useState(false);
   const [canLoadHeroModel, setCanLoadHeroModel] = useState(false);
   const [activeModelReady, setActiveModelReady] = useState(false);
   const [initialRotationStart] = useState(() => Date.now());
@@ -45,6 +49,10 @@ export function Hero() {
   const introDone = useIntroDone();
   useEffect(() => {
     if (!introDone) return;
+    if (manualMediaOnly()) {
+      setManual(true);
+      return;
+    }
     let idleId: number | undefined;
     const enableModel = () => {
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
@@ -165,7 +173,7 @@ export function Hero() {
 
   const scheduleNextProduct = useCallback(
     (delay: number = HERO_MODEL_ROTATION_MS) => {
-      if (isModelHeldRef.current || heroProducts.length <= 1) return;
+      if (manual || isModelHeldRef.current || heroProducts.length <= 1) return;
 
       clearRotationTimer();
       rotationStartedAtRef.current = Date.now();
@@ -212,7 +220,7 @@ export function Hero() {
         });
       }, Math.max(0, delay));
     },
-    [activeIndex, clearRotationTimer, heroProducts, preloadModel],
+    [activeIndex, clearRotationTimer, heroProducts, manual, preloadModel],
   );
 
   useEffect(() => {
@@ -246,6 +254,13 @@ export function Hero() {
     (index: number) => {
       if (index === activeIndex) return;
 
+      if (manual) {
+        setCanLoadHeroModel(false);
+        setActiveModelReady(false);
+        setActiveIndex(index);
+        return;
+      }
+
       const previousIndex = activeIndex;
 
       void preloadModel(index)
@@ -263,7 +278,7 @@ export function Hero() {
         })
         .catch(() => undefined);
     },
-    [activeIndex, preloadModel, scheduleNextProduct],
+    [activeIndex, manual, preloadModel, scheduleNextProduct],
   );
 
   if (isLoading) {
@@ -335,6 +350,22 @@ export function Hero() {
 
       <Container className="relative min-h-[580px] py-0 sm:min-h-[720px] lg:min-h-[calc(90svh-5rem)] lg:py-8 xl:py-10">
         <div         className="absolute left-1/2 top-[3.25rem] z-10 h-[340px] w-[calc(100vw-0.5rem)] max-w-[500px] -translate-x-1/2 sm:top-[3.5rem] sm:h-[430px] sm:w-[min(96vw,600px)] lg:right-[-8%] lg:left-auto lg:top-[calc(50%-3rem)] lg:h-[min(82vw,780px)] lg:w-[min(72vw,820px)] lg:-translate-x-6 lg:-translate-y-1/2 xl:right-[-5%] xl:h-[min(88vh,820px)] xl:w-[min(64vw,900px)]">
+          {manual && !canLoadHeroModel && (
+            <button
+              type="button"
+              className="relative mx-auto flex h-full w-full max-w-md items-end justify-center overflow-hidden rounded-3xl bg-surface/50 pb-5"
+              onClick={() => setCanLoadHeroModel(true)}
+            >
+              <Image
+                src={cardImageUrl(resolveMediaUrl(activeProduct.image) ?? "/placeholder-product.webp")}
+                alt=""
+                fill
+                unoptimized
+                className="object-contain"
+              />
+              <span className="relative rounded-full bg-black/85 px-5 py-3 text-sm font-semibold text-white">View in 3D</span>
+            </button>
+          )}
           {canLoadHeroModel && (
             <HeroProductStage
               products={heroProducts}
@@ -344,11 +375,11 @@ export function Hero() {
           )}
         </div>
 
-        <div         className="relative z-30 flex min-h-[520px] items-start pt-[380px] sm:min-h-[720px] sm:pt-[485px] lg:min-h-[calc(90svh-5rem)] lg:w-[52%] lg:items-center lg:pt-20">
-          <HeroContent product={activeProduct} />
+        <div         className="pointer-events-none relative z-30 flex min-h-[520px] items-start pt-[380px] sm:min-h-[720px] sm:pt-[485px] lg:min-h-[calc(90svh-5rem)] lg:w-[52%] lg:items-center lg:pt-20">
+          <div className="pointer-events-auto"><HeroContent product={activeProduct} /></div>
         </div>
 
-        <div className="hidden sm:block">
+        <div className={manual ? "relative mt-4 h-16" : "hidden sm:block"}>
           <HeroPagination
             count={heroProducts.length}
             activeIndex={activeIndex}
